@@ -1,0 +1,13 @@
+{
+  "domain": "fritzbox_thermostat_scheduler",
+  "name": "FRITZ!Box Thermostat Scheduler",
+  "version": "0.9.9",
+  "documentation": "https://github.com/mksp1996/fritzbox-thermostat-scheduler",
+  "requirements": [],
+  "codeowners": [
+    "@mksp1996"
+  ],
+  "config_flow": true,
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/mksp1996/fritzbox-thermostat-scheduler/issues"
+}
