@@ -1,0 +1,30 @@
+set_weekly_schedule:
+  name: Wochenzeitplan speichern
+  description: Ersetzt den Wochenzeitplan eines FRITZ!-Thermostats. Erstellt Schaltpunkte in 15-Minuten-Schritten.
+  fields:
+    unit_uid:
+      name: Thermostat-UID
+      required: true
+      selector:
+        text:
+    entries:
+      name: Schaltpunkte
+      required: true
+      example:
+        - time: 0
+          temperature: 17
+        - time: 390
+          temperature: 21
+        - time: 1320
+          temperature: 17
+      selector:
+        object:
+refresh_schedule:
+  name: Zeitplan auslesen
+  description: Liest die vollständige Timer-Konfiguration aus der FRITZ!Box und feuert ein fritzbox_thermostat_scheduler_schedule Event.
+  fields:
+    unit_uid:
+      name: Thermostat-UID
+      required: true
+      selector:
+        text:
