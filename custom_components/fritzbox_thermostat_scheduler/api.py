@@ -44,7 +44,7 @@ class FritzSmartHomeApi:
             digest = hashlib.pbkdf2_hmac(
                 "sha256", first, bytes.fromhex(salt2), int(iter2)
             ).hex()
-            answer = f"{salt2}\${digest}"
+            answer = f"{salt2}${digest}"
         else:
             answer = challenge + "-" + hashlib.md5(
                 (challenge + "-" + self.password).encode("utf-16le")
