@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "FRITZ!Box verbinden",
+        "description": "Benutzer mit Smart-Home-Berechtigung verwenden.",
+        "data": {
+          "host": "FRITZ!Box-Adresse",
+          "username": "Benutzername",
+          "password": "Passwort"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung oder Anmeldung fehlgeschlagen.",
+      "no_thermostats": "Keine Thermostat-Einheiten gefunden."
+    },
+    "abort": {
+      "already_configured": "Diese FRITZ!Box ist bereits eingerichtet."
+    }
+  }
+}
