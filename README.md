@@ -2,9 +2,9 @@
 
 Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
-**Repository:** \`mksp1996/fritzbox-thermostat-scheduler\`  
-**Integration-Domain:** \`fritzbox_thermostat_scheduler\`  
-**Paketversion:** \`0.9.9\`
+**Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
+**Integration-Domain:** `fritzbox_thermostat_scheduler`  
+**Paketversion:** `0.9.9`
 
 ## Funktionen
 
@@ -18,7 +18,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 1. HACS öffnen und **Integrationen** auswählen.
 2. Menü oben rechts → **Benutzerdefinierte Repositories**.
-3. Repository-URL \`https://github.com/mksp1996/fritzbox-thermostat-scheduler\` eintragen.
+3. Repository-URL `https://github.com/mksp1996/fritzbox-thermostat-scheduler` eintragen.
 4. Kategorie **Integration** auswählen und hinzufügen.
 5. In HACS nach **FRITZ!Box Thermostat Scheduler** suchen und installieren.
 6. Home Assistant neu starten.
@@ -26,16 +26,16 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 ## Manuelle Installation
 
-Den Ordner \`custom_components/fritzbox_thermostat_scheduler\` aus diesem Repository nach
-\`config/custom_components/fritzbox_thermostat_scheduler\` in Home Assistant kopieren und
+Den Ordner `custom_components/fritzbox_thermostat_scheduler` aus diesem Repository nach
+`config/custom_components/fritzbox_thermostat_scheduler` in Home Assistant kopieren und
 Home Assistant neu starten.
 
 ## Temperatur-Presets
 
 Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
-- \`number.…_comfort_temperature\` – Komforttemperatur
-- \`number.…_reduced_temperature\` – Absenktemperatur
+- `number.…_comfort_temperature` – Komforttemperatur
+- `number.…_reduced_temperature` – Absenktemperatur
 
 Der in dieser Version enthaltene Schreibweg und die Rückleseprüfung müssen vor einer
 öffentlichen Freigabe mit dem konkreten FRITZ!Box-Modell und FRITZ!OS getestet werden.
@@ -53,4 +53,4 @@ FRITZ!Box war nicht möglich.
 ## Lizenz
 
 Noch nicht festgelegt. Vor einer öffentlichen Veröffentlichung bitte eine passende
-Open-Source-Lizenz auswählen und eine \`LICENSE\`-Datei ergänzen.
+Open-Source-Lizenz auswählen und eine `LICENSE`-Datei ergänzen.
