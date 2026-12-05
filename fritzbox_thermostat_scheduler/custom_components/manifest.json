@@ -1,0 +1,10 @@
+{
+  "domain": "fritzbox_thermostat_scheduler",
+  "name": "FRITZ!Box Thermostat Scheduler",
+  "version": "0.9.7",
+  "documentation": "https://fritz.support/resources/SmarthomeRestApiFRITZOS82.html",
+  "requirements": [],
+  "codeowners": [],
+  "config_flow": true,
+  "iot_class": "local_polling"
+}
