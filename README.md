@@ -58,4 +58,4 @@ Open-Source-Lizenz auswählen und eine `LICENSE`-Datei ergänzen.
 
 ## Symbol
 
-Das Integrationssymbol wird über `custom_components/fritzbox_thermostat_scheduler/brand/icon.png` bereitgestellt (Home Assistant 2026.3 oder neuer).
+Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
