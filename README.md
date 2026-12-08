@@ -54,3 +54,8 @@ FRITZ!Box war nicht möglich.
 
 Noch nicht festgelegt. Vor einer öffentlichen Veröffentlichung bitte eine passende
 Open-Source-Lizenz auswählen und eine `LICENSE`-Datei ergänzen.
+
+
+## Symbol
+
+Das Integrationssymbol wird über `custom_components/fritzbox_thermostat_scheduler/brand/icon.png` bereitgestellt (Home Assistant 2026.3 oder neuer).
