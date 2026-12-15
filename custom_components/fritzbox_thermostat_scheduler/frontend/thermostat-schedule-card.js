@@ -253,10 +253,10 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".temps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 12px}.temp{padding:7px 10px;border-radius:9px;background:var(--secondary-background-color);font-size:.86rem}.temperature-editor{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 18px}.temperature-field{display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:9px;background:var(--secondary-background-color);font-size:.82rem}.temperature-input{width:64px;padding:6px;border:1px solid var(--divider-color);border-radius:7px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;text-align:center}.temperature-save{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);padding:7px 10px;border-radius:8px;font-size:.82rem}",
       ".temp strong{margin-left:5px;font-weight:600}.hours{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;color:var(--secondary-text-color);font-size:.72rem;margin-bottom:5px}",
       ".hour-labels{display:flex;justify-content:space-between;align-items:center;min-width:0}.hour-labels span{display:block;white-space:nowrap}.chart{display:grid;gap:9px}",
-      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px;border-radius:7px;padding:1px 3px;margin:0 -3px}.chart-row.copy-target{background:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 13%,transparent);outline:1px dashed var(--primary-color)}.day-name{font-size:.82rem;display:flex;align-items:center;justify-content:space-between;gap:3px}.copy-day-handle{background:transparent;color:var(--secondary-text-color);padding:0 4px;line-height:1.2;font-size:1.15rem;cursor:grab;touch-action:none}.copy-day-handle:active{color:var(--primary-color)}",
-      ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}.track.draw-enabled{cursor:crosshair}",
+      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px;border-radius:7px;padding:1px 3px;margin:0 -3px}.chart-row.copy-target{background:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 13%,transparent);outline:1px dashed var(--primary-color)}.day-name{font-size:.82rem;display:flex;align-items:center;justify-content:space-between;gap:3px}.copy-day-handle{background:var(--secondary-background-color);border:1px solid var(--divider-color);color:var(--secondary-text-color);padding:3px 7px;line-height:1.2;font-size:1.15rem;border-radius:6px;cursor:grab;touch-action:none;user-select:none;min-width:28px;min-height:28px}.copy-day-handle:active{color:var(--primary-color);border-color:var(--primary-color)}",
+      ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}.track.draw-enabled{cursor:crosshair;touch-action:none;user-select:none}",
       ".bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--warning-color,#e6a23c);color:#241b0b;font-size:.68rem;line-height:21px;text-align:center;white-space:nowrap;overflow:hidden;padding:0 2px;box-sizing:border-box}",
-      ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar-label{pointer-events:none}",
+      ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar-label{pointer-events:none}.track.draw-enabled:active{cursor:crosshair}",
       ".drag-handle{position:absolute;top:0;bottom:0;width:10px;z-index:3;cursor:ew-resize;touch-action:none;background:rgba(0,0,0,.16)}.drag-handle.start{left:0;border-left:3px solid rgba(0,0,0,.4)}.drag-handle.end{right:0;border-right:3px solid rgba(0,0,0,.4)}",
       ".legend{display:flex;gap:18px;margin:13px 0 4px 86px;color:var(--secondary-text-color);font-size:.75rem}.legend span{display:flex;align-items:center;gap:6px}",
       ".legend i{width:9px;height:9px;border-radius:3px;display:inline-block;background:var(--warning-color,#e6a23c)}.legend .reduced-dot{background:var(--secondary-background-color);border:1px solid var(--divider-color)}",
@@ -323,6 +323,25 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     });
   }
 
+  _attachPointerTracking(drag, moveHandler, finishHandler) {
+    drag.onMove = moveHandler;
+    drag.onUp = (event) => {
+      if (event.pointerId === drag.pointerId) finishHandler(false);
+    };
+    drag.onCancel = (event) => {
+      if (event.pointerId === drag.pointerId) finishHandler(true);
+    };
+    document.addEventListener("pointermove", drag.onMove, true);
+    document.addEventListener("pointerup", drag.onUp, true);
+    document.addEventListener("pointercancel", drag.onCancel, true);
+  }
+
+  _detachPointerTracking(drag) {
+    document.removeEventListener("pointermove", drag.onMove, true);
+    document.removeEventListener("pointerup", drag.onUp, true);
+    document.removeEventListener("pointercancel", drag.onCancel, true);
+  }
+
   _beginCopyDay(event) {
     if (!this._editing || this._busy || this._drag ||
         (event.button !== undefined && event.button !== 0)) return;
@@ -340,17 +359,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       pointerId: event.pointerId
     };
     this._drag = drag;
-    if (typeof handle.setPointerCapture === "function") handle.setPointerCapture(event.pointerId);
-    drag.onMove = (moveEvent) => this._moveCopyDay(moveEvent);
-    drag.onUp = (upEvent) => {
-      if (upEvent.pointerId === drag.pointerId) this._finishCopyDay(false);
-    };
-    drag.onCancel = (cancelEvent) => {
-      if (cancelEvent.pointerId === drag.pointerId) this._finishCopyDay(true);
-    };
-    handle.addEventListener("pointermove", drag.onMove);
-    handle.addEventListener("pointerup", drag.onUp);
-    handle.addEventListener("pointercancel", drag.onCancel);
+    this._attachPointerTracking(
+      drag,
+      (moveEvent) => this._moveCopyDay(moveEvent),
+      (cancelled) => this._finishCopyDay(cancelled)
+    );
     event.preventDefault();
     event.stopPropagation();
   }
@@ -379,13 +392,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _finishCopyDay(cancelled) {
     var drag = this._drag;
     if (!drag || drag.kind !== "copy-day") return;
-    drag.handle.removeEventListener("pointermove", drag.onMove);
-    drag.handle.removeEventListener("pointerup", drag.onUp);
-    drag.handle.removeEventListener("pointercancel", drag.onCancel);
-    if (typeof drag.handle.releasePointerCapture === "function" &&
-        drag.handle.hasPointerCapture && drag.handle.hasPointerCapture(drag.pointerId)) {
-      drag.handle.releasePointerCapture(drag.pointerId);
-    }
+    this._detachPointerTracking(drag);
     this.shadowRoot.querySelectorAll(".chart-row.copy-target").forEach(function (row) {
       row.classList.remove("copy-target");
     });
@@ -437,17 +444,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       preview: preview
     };
     this._drag = drag;
-    if (typeof track.setPointerCapture === "function") track.setPointerCapture(event.pointerId);
-    drag.onMove = (moveEvent) => this._moveDraw(moveEvent);
-    drag.onUp = (upEvent) => {
-      if (upEvent.pointerId === drag.pointerId) this._finishDraw(false);
-    };
-    drag.onCancel = (cancelEvent) => {
-      if (cancelEvent.pointerId === drag.pointerId) this._finishDraw(true);
-    };
-    track.addEventListener("pointermove", drag.onMove);
-    track.addEventListener("pointerup", drag.onUp);
-    track.addEventListener("pointercancel", drag.onCancel);
+    this._attachPointerTracking(
+      drag,
+      (moveEvent) => this._moveDraw(moveEvent),
+      (cancelled) => this._finishDraw(cancelled)
+    );
     this._updateDrawPreview(drag);
     event.preventDefault();
     event.stopPropagation();
@@ -499,13 +500,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var drag = this._drag;
     if (!drag || drag.kind !== "draw") return;
 
-    drag.track.removeEventListener("pointermove", drag.onMove);
-    drag.track.removeEventListener("pointerup", drag.onUp);
-    drag.track.removeEventListener("pointercancel", drag.onCancel);
-    if (typeof drag.track.releasePointerCapture === "function" &&
-        drag.track.hasPointerCapture && drag.track.hasPointerCapture(drag.pointerId)) {
-      drag.track.releasePointerCapture(drag.pointerId);
-    }
+    this._detachPointerTracking(drag);
     drag.preview.remove();
     this._drag = null;
 
@@ -564,17 +559,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
 
     this._drag = drag;
     bar.classList.add("dragging");
-    if (typeof bar.setPointerCapture === "function") bar.setPointerCapture(event.pointerId);
-    drag.onMove = (moveEvent) => this._moveDrag(moveEvent);
-    drag.onUp = (upEvent) => {
-      if (upEvent.pointerId === drag.pointerId) this._finishDrag(false);
-    };
-    drag.onCancel = (cancelEvent) => {
-      if (cancelEvent.pointerId === drag.pointerId) this._finishDrag(true);
-    };
-    bar.addEventListener("pointermove", drag.onMove);
-    bar.addEventListener("pointerup", drag.onUp);
-    bar.addEventListener("pointercancel", drag.onCancel);
+    this._attachPointerTracking(
+      drag,
+      (moveEvent) => this._moveDrag(moveEvent),
+      (cancelled) => this._finishDrag(cancelled)
+    );
     event.preventDefault();
     event.stopPropagation();
   }
@@ -611,13 +600,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _finishDrag(cancelled) {
     var drag = this._drag;
     if (!drag) return;
-    drag.bar.removeEventListener("pointermove", drag.onMove);
-    drag.bar.removeEventListener("pointerup", drag.onUp);
-    drag.bar.removeEventListener("pointercancel", drag.onCancel);
-    if (typeof drag.bar.releasePointerCapture === "function" &&
-        drag.bar.hasPointerCapture && drag.bar.hasPointerCapture(drag.pointerId)) {
-      drag.bar.releasePointerCapture(drag.pointerId);
-    }
+    this._detachPointerTracking(drag);
     drag.bar.classList.remove("dragging");
     if (cancelled) {
       drag.period.start = drag.originalStart;
