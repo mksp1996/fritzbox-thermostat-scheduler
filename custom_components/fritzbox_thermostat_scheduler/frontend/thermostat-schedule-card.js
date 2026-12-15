@@ -374,6 +374,7 @@ if (!customElements.get("fritzbox-thermostat-schedule-card-editor")) {
       this.attachShadow({ mode: "open" });
       this._config = { entity: "" };
       this._hass = null;
+      this._picker = null;
     }
 
     setConfig(config) {
@@ -383,28 +384,40 @@ if (!customElements.get("fritzbox-thermostat-schedule-card-editor")) {
 
     set hass(hass) {
       this._hass = hass;
+      // Do not recreate the picker on every Home Assistant state update.
+      // Re-rendering its shadow DOM closes the entity dropdown while it is open.
       this._render();
     }
 
     _render() {
       if (!this.shadowRoot) return;
-      this.shadowRoot.innerHTML =
-        '<div style="padding:8px 0;color:var(--primary-text-color)">Heizplan-Sensor auswählen</div>' +
-        '<ha-entity-picker label="Heizplan-Entität" allow-custom-entity></ha-entity-picker>';
-      var picker = this.shadowRoot.querySelector("ha-entity-picker");
-      if (this._hass) picker.hass = this._hass;
-      picker.includeDomains = ["sensor"];
-      picker.value = this._config.entity || "";
-      picker.addEventListener("value-changed", (event) => {
-        this._config = Object.assign({}, this._config, { entity: event.detail.value });
-        this.dispatchEvent(new CustomEvent("config-changed", {
-          detail: { config: this._config },
-          bubbles: true,
-          composed: true
-        }));
-      });
+
+      if (!this._picker) {
+        this.shadowRoot.innerHTML =
+          '<div style="padding:8px 0;color:var(--primary-text-color)">Heizplan-Sensor auswählen</div>' +
+          '<ha-entity-picker label="Heizplan-Entität" allow-custom-entity></ha-entity-picker>';
+        this._picker = this.shadowRoot.querySelector("ha-entity-picker");
+        this._picker.includeDomains = ["sensor"];
+        this._picker.addEventListener("value-changed", (event) => {
+          const value = event.detail && event.detail.value ? event.detail.value : "";
+          if (value === (this._config.entity || "")) return;
+          this._config = Object.assign({}, this._config, { entity: value });
+          this.dispatchEvent(new CustomEvent("config-changed", {
+            detail: { config: this._config },
+            bubbles: true,
+            composed: true
+          }));
+        });
+      }
+
+      if (this._hass && this._picker.hass !== this._hass) {
+        this._picker.hass = this._hass;
+      }
+      const entity = this._config.entity || "";
+      if (this._picker.value !== entity) {
+        this._picker.value = entity;
+      }
     }
   }
   customElements.define("fritzbox-thermostat-schedule-card-editor", FritzboxThermostatScheduleCardEditor);
 }
-
