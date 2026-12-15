@@ -255,7 +255,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px;border-radius:7px;padding:1px 3px;margin:0 -3px}.chart-row.copy-target{background:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 13%,transparent);outline:1px dashed var(--primary-color)}.day-name{font-size:.82rem;display:flex;align-items:center;justify-content:flex-start;gap:5px}.day-name.day-copy-source{cursor:grab;touch-action:none;user-select:none}.day-name.day-copy-source:active{color:var(--primary-color)}.copy-day-handle{color:var(--secondary-text-color);font-size:1.1rem;line-height:1}",
       ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}.track.draw-enabled{cursor:crosshair;touch-action:none;user-select:none}",
       ".bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--warning-color,#e6a23c);color:#241b0b;font-size:.68rem;line-height:21px;text-align:center;white-space:nowrap;overflow:hidden;padding:0 2px;box-sizing:border-box}",
-      ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar.drag-invalid{background:var(--error-color)!important;color:white;outline:1px dashed var(--error-color)}.bar-label{pointer-events:none}.track.draw-enabled:active{cursor:crosshair}",
+      ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar.drag-copy-preview{opacity:.7;outline:1px dashed var(--primary-color);pointer-events:none}.bar.drag-copy-preview .drag-handle{display:none}.bar.drag-invalid{background:var(--error-color)!important;color:white;outline:1px dashed var(--error-color)}.bar-label{pointer-events:none}.track.draw-enabled:active{cursor:crosshair}",
       ".drag-handle{position:absolute;top:0;bottom:0;width:10px;z-index:3;cursor:ew-resize;touch-action:none;background:rgba(0,0,0,.16)}.drag-handle.start{left:0;border-left:3px solid rgba(0,0,0,.4)}.drag-handle.end{right:0;border-right:3px solid rgba(0,0,0,.4)}",
       ".legend{display:flex;gap:18px;margin:13px 0 4px 86px;color:var(--secondary-text-color);font-size:.75rem}.legend span{display:flex;align-items:center;gap:6px}",
       ".legend i{width:9px;height:9px;border-radius:3px;display:inline-block;background:var(--warning-color,#e6a23c)}.legend .reduced-dot{background:var(--secondary-background-color);border:1px solid var(--divider-color)}",
@@ -283,7 +283,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
         '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
         '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>';
-      editor = '<div class="editor-note">Auf einer Tageszeile ziehen, um einen Zeitraum einzuzeichnen. Vorhandene Komfortbalken lassen sich zweidimensional verschieben: horizontal für die Uhrzeit und vertikal für den Wochentag. Die Kanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
+      editor = '<div class="editor-note">Auf einer freien Tageszeile ziehen, um einen Zeitraum einzuzeichnen. Vorhandene Komfortbalken lassen sich horizontal zeitlich verschieben; durch vertikales Ziehen wird der bearbeitete Zeitraum zusätzlich auf alle überstrichenen Wochentage übertragen. Die Kanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
         '<div class="editor">' + this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
@@ -531,10 +531,6 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (!this._editing || this._busy || this._drag || (event.button !== undefined && event.button !== 0)) return;
     var bar = event.currentTarget;
     var edge = event.target.closest("[data-drag-edge]");
-    if (this._drawPreset === "reduced" && !edge) {
-      this._beginDraw(event, bar.parentElement);
-      return;
-    }
     var day = Number(bar.dataset.day);
     var index = Number(bar.dataset.index);
     var period = this._draft && this._draft[day] ? this._draft[day][index] : null;
@@ -553,7 +549,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       trackWidth: track.getBoundingClientRect().width,
       originalStart: period.start, originalEnd: period.end,
       currentStart: period.start, currentEnd: period.end, valid: true,
-      previousEnd: previousEnd, nextStart: nextStart
+      previewBars: [], previousEnd: previousEnd, nextStart: nextStart
     };
     if (!drag.trackWidth) return;
 
@@ -582,6 +578,56 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     return nearest ? nearest.day : fallbackDay;
   }
 
+  _clearDragPreviews(drag) {
+    (drag.previewBars || []).forEach(function (preview) { preview.remove(); });
+    drag.previewBars = [];
+    this.shadowRoot.querySelectorAll(".chart-row.copy-target").forEach(function (row) {
+      row.classList.remove("copy-target");
+    });
+  }
+
+  _updateDragPreview(drag, start, end, targetDay, valid) {
+    this._clearDragPreviews(drag);
+    var left = (start / DAY_MINUTES) * 100;
+    var width = ((end - start) / DAY_MINUTES) * 100;
+    var label = this._formatTime(start, false) + "–" + this._formatTime(end, true);
+
+    drag.bar.style.left = left + "%";
+    drag.bar.style.width = width + "%";
+    drag.bar.title = label;
+    drag.bar.classList.toggle("drag-invalid", !valid);
+    var labelElement = drag.bar.querySelector(".bar-label");
+    if (labelElement) labelElement.textContent = width > 13 ? label : "";
+
+    if (drag.mode !== "move" || targetDay === drag.day) return;
+
+    var low = Math.min(drag.day, targetDay);
+    var high = Math.max(drag.day, targetDay);
+    var rows = Array.from(this.shadowRoot.querySelectorAll(".chart-row[data-day-row]"));
+    rows.forEach(function (row) {
+      var day = Number(row.dataset.dayRow);
+      if (day !== drag.day && day >= low && day <= high) row.classList.add("copy-target");
+    });
+
+    for (var dayIndex = low; dayIndex <= high; dayIndex += 1) {
+      if (dayIndex === drag.day) continue;
+      var track = this.shadowRoot.querySelector('.track[data-day="' + dayIndex + '"]');
+      if (!track) continue;
+      var preview = drag.bar.cloneNode(true);
+      preview.classList.remove("dragging");
+      preview.classList.add("drag-copy-preview");
+      preview.classList.toggle("drag-invalid", !valid);
+      preview.querySelectorAll(".drag-handle").forEach(function (handle) { handle.remove(); });
+      preview.style.left = left + "%";
+      preview.style.width = width + "%";
+      preview.title = DAY_NAMES[dayIndex] + " " + label;
+      var previewLabel = preview.querySelector(".bar-label");
+      if (previewLabel) previewLabel.textContent = width > 13 ? label : "";
+      track.appendChild(preview);
+      drag.previewBars.push(preview);
+    }
+  }
+
   _moveDrag(event) {
     var drag = this._drag;
     if (!drag || event.pointerId !== drag.pointerId) return;
@@ -593,8 +639,6 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var targetDay = drag.mode === "move"
       ? this._dayAtClientY(event.clientY, drag.day)
       : drag.day;
-    var targetTrack = this.shadowRoot.querySelector('.track[data-day="' + targetDay + '"]');
-    if (!targetTrack) return;
 
     var start = drag.originalStart;
     var end = drag.originalEnd;
@@ -606,23 +650,27 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     } else if (drag.mode === "end") {
       end = clamp(drag.originalEnd + delta, drag.originalStart + 15, drag.nextStart);
     } else {
-      start = clamp(drag.originalStart + delta, 0, DAY_MINUTES - duration);
+      // Horizontal movement changes the time on the source day and on every copied day.
+      start = clamp(drag.originalStart + delta, drag.previousEnd, drag.nextStart - duration);
       end = start + duration;
 
-      if (targetDay === drag.day) {
-        start = clamp(start, drag.previousEnd, drag.nextStart - duration);
-        end = start + duration;
-      } else {
-        var targetPeriods = this._draft[targetDay] || [];
+      var low = Math.min(drag.day, targetDay);
+      var high = Math.max(drag.day, targetDay);
+      for (var dayIndex = low; dayIndex <= high; dayIndex += 1) {
+        if (dayIndex === drag.day) continue;
+        var targetPeriods = this._draft[dayIndex] || [];
         if (targetPeriods.length >= 8) {
           valid = false;
-          invalidReason = DAY_NAMES[targetDay] + ": maximal 8 Komfortzeiträume.";
-        } else if (targetPeriods.some(function (period) {
+          invalidReason = DAY_NAMES[dayIndex] + ": maximal 8 Komfortzeiträume.";
+          break;
+        }
+        if (targetPeriods.some(function (period) {
           return start < period.end && end > period.start;
         })) {
           valid = false;
-          invalidReason = "Der Zeitraum überschneidet sich am " + DAY_NAMES[targetDay] +
+          invalidReason = "Der Zeitraum überschneidet sich am " + DAY_NAMES[dayIndex] +
             " mit einem vorhandenen Komfortzeitraum.";
+          break;
         }
       }
     }
@@ -632,19 +680,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     drag.currentEnd = end;
     drag.valid = valid;
     drag.invalidReason = invalidReason;
-
-    // Move the visual bar to the row under the pointer while keeping the draft unchanged
-    // until pointerup. This makes the day and time changes preview together.
-    if (drag.bar.parentElement !== targetTrack) targetTrack.appendChild(drag.bar);
-    var left = (start / DAY_MINUTES) * 100;
-    var width = ((end - start) / DAY_MINUTES) * 100;
-    var label = this._formatTime(start, false) + "–" + this._formatTime(end, true);
-    drag.bar.style.left = left + "%";
-    drag.bar.style.width = width + "%";
-    drag.bar.title = label;
-    drag.bar.classList.toggle("drag-invalid", !valid);
-    var labelElement = drag.bar.querySelector(".bar-label");
-    if (labelElement) labelElement.textContent = width > 13 ? label : "";
+    this._updateDragPreview(drag, start, end, targetDay, valid);
     event.preventDefault();
   }
 
@@ -652,24 +688,31 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var drag = this._drag;
     if (!drag) return;
     this._detachPointerTracking(drag);
+    this._clearDragPreviews(drag);
     drag.bar.classList.remove("dragging", "drag-invalid");
 
     if (!cancelled && drag.valid !== false) {
-      drag.period.start = drag.currentStart === undefined ? drag.originalStart : drag.currentStart;
-      drag.period.end = drag.currentEnd === undefined ? drag.originalEnd : drag.currentEnd;
+      var start = drag.currentStart === undefined ? drag.originalStart : drag.currentStart;
+      var end = drag.currentEnd === undefined ? drag.originalEnd : drag.currentEnd;
+      drag.period.start = start;
+      drag.period.end = end;
 
       if (drag.mode === "move" && drag.targetDay !== drag.day) {
-        var sourcePeriods = this._draft[drag.day];
-        var sourceIndex = sourcePeriods.indexOf(drag.period);
-        if (sourceIndex !== -1) sourcePeriods.splice(sourceIndex, 1);
-        this._draft[drag.targetDay].push(drag.period);
-        this._draft[drag.targetDay].sort(function (a, b) { return a.start - b.start; });
-        this._message = "Zeitraum auf " + DAY_NAMES[drag.targetDay] + " verschoben.";
+        var low = Math.min(drag.day, drag.targetDay);
+        var high = Math.max(drag.day, drag.targetDay);
+        var copiedDays = [];
+        for (var dayIndex = low; dayIndex <= high; dayIndex += 1) {
+          if (dayIndex === drag.day) continue;
+          this._draft[dayIndex].push({ start: start, end: end });
+          this._draft[dayIndex].sort(function (a, b) { return a.start - b.start; });
+          copiedDays.push(DAY_NAMES[dayIndex]);
+        }
+        this._message = "Zeitraum zusätzlich auf " + copiedDays.join(", ") + " übertragen.";
       }
       this._draft[drag.day].sort(function (a, b) { return a.start - b.start; });
       this._error = "";
       if (drag.mode === "move" && drag.targetDay === drag.day &&
-          (drag.currentStart !== drag.originalStart || drag.currentEnd !== drag.originalEnd)) {
+          (start !== drag.originalStart || end !== drag.originalEnd)) {
         this._message = "";
       }
     } else if (!cancelled && drag.valid === false) {
