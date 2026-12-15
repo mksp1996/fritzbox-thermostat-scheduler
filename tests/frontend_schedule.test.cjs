@@ -105,10 +105,24 @@ test("weekly transition builder preserves separate days", () => {
   ]);
 });
 
-test("empty schedule resolves to all-week reduced", () => {
+test("empty schedule resolves to disabled weekly timer", () => {
   const card = createCard([[], [], [], [], [], [], []]);
+  assert.deepEqual(toPlain(card._buildEntries()), []);
+});
+
+
+test("full-week comfort remains a single comfort entry", () => {
+  const card = createCard([
+    [{ start: 0, end: 1440 }],
+    [{ start: 0, end: 1440 }],
+    [{ start: 0, end: 1440 }],
+    [{ start: 0, end: 1440 }],
+    [{ start: 0, end: 1440 }],
+    [{ start: 0, end: 1440 }],
+    [{ start: 0, end: 1440 }]
+  ]);
   assert.deepEqual(toPlain(card._buildEntries()), [
-    { time: 0, temperaturePreset: "reduced" }
+    { time: 0, temperaturePreset: "comfort" }
   ]);
 });
 
