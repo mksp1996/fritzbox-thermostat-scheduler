@@ -38,10 +38,15 @@ type: custom:fritzbox-thermostat-schedule-card
 entity: sensor.dein_thermostat_heizplan
 ```
 
-Bei YAML-Dashboards muss zusätzlich diese Ressource unter **Einstellungen → Dashboards → Ressourcen** eingetragen werden:
+Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` unter `lovelace.resources` ergänzt werden:
 
-- URL: `/fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.0`
-- Typ: `JavaScript-Modul`
+```yaml
+lovelace:
+  resource_mode: yaml
+  resources:
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.0
+      type: module
+```
 
 Die Karte zeigt Komfortzeiten für Montag bis Sonntag und kann diese bearbeiten. Zeiten werden im 15-Minuten-Raster eingegeben. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
 
