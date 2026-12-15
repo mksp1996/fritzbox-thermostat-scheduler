@@ -28,3 +28,5 @@ jobs:
           python -m json.tool hacs.json > /dev/null
       - name: Check dashboard card JavaScript syntax
         run: node --check custom_components/fritzbox_thermostat_scheduler/frontend/thermostat-schedule-card.js
+      - name: Test weekly schedule logic
+        run: node --test tests/*.test.cjs
