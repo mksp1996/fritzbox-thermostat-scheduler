@@ -227,6 +227,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
           this._draft = previous;
           throw validationError;
         }
+        this._draft = previous;
         this._recordUndo();
         this._draft = imported;
         this._editing = true;
@@ -272,9 +273,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._render();
   }
 
-  _validateDraft() {
+  _validateDraft(draftToValidate) {
+    var draft = draftToValidate || this._draft;
+    if (!Array.isArray(draft) || draft.length !== 7) throw new Error("Der Wochenplan muss genau sieben Tage enthalten.");
     for (var day = 0; day < 7; day += 1) {
-      var periods = this._draft[day].slice().sort(function (a, b) { return a.start - b.start; });
+      var periods = draft[day].slice().sort(function (a, b) { return a.start - b.start; });
       if (periods.length > 8) throw new Error(DAY_NAMES[day] + ": maximal 8 Komfortzeiträume.");
       var previousEnd = -1;
       for (var i = 0; i < periods.length; i += 1) {
@@ -410,7 +413,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       "button:disabled{opacity:.55;cursor:wait}.primary{background:var(--primary-color);color:var(--text-primary-color,white)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color)}",
       ".draw-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.draw-label{font-size:.8rem;color:var(--secondary-text-color);margin-right:3px}.preset-button{border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);padding:7px 11px;border-radius:8px;font-size:.82rem}.preset-button.selected{border-color:var(--primary-color);box-shadow:inset 0 0 0 1px var(--primary-color);background:var(--primary-color);color:var(--text-primary-color,white)}",
       ".draw-preview{position:absolute;top:3px;bottom:3px;z-index:5;pointer-events:none;border-radius:4px;box-sizing:border-box}.draw-preview.comfort{background:var(--warning-color,#e6a23c);opacity:.85}.draw-preview.reduced{background:var(--secondary-background-color);border:2px dashed var(--primary-color);opacity:.95}",
-      ".schedule-visual{display:block}.manual-editor{display:none}.editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
+      ".schedule-visual{display:block}.manual-editor{display:none}.edit-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.edit-tools .tool-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.edit-tools button,.edit-tools select{min-height:36px;border:1px solid var(--divider-color);border-radius:8px;padding:7px 10px;background:var(--secondary-background-color);color:var(--primary-text-color);font:inherit;font-size:.82rem}.edit-tools button:disabled{opacity:.45}.edit-tools select{max-width:210px}.editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
       ".edit-day{display:grid;grid-template-columns:96px minmax(0,1fr);gap:7px 10px;padding:9px 0;border-bottom:1px solid var(--divider-color)}",
       ".edit-day h4{margin:6px 0 0;font-size:.88rem;font-weight:600}.period{grid-column:2;display:flex;align-items:center;gap:7px}",
       "input{width:105px;box-sizing:border-box;padding:7px 6px;border:1px solid var(--divider-color);border-radius:7px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}",
@@ -430,7 +433,16 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
         '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
         '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>';
-      editor = '<div class="manual-editor"><div class="editor-note">Zeiten direkt eingeben. Auf Smartphones wird diese Eingabeansicht automatisch verwendet.</div>' +
+      var sourceOptions = this._otherThermostatOptions();
+      var editTools = '<div class="edit-tools">' +
+        '<div class="tool-group"><button data-action="undo"' + (this._undoStack.length ? "" : " disabled") + '>↶ Rückgängig</button>' +
+        '<button data-action="redo"' + (this._redoStack.length ? "" : " disabled") + '>↷ Wiederholen</button></div>' +
+        '<div class="tool-group"><select data-copy-source aria-label="Quell-Thermostat">' +
+        (sourceOptions || '<option value="">Keine weiteren Thermostate gefunden</option>') +
+        '</select><button data-action="copy-schedule"' + (sourceOptions ? "" : " disabled") + '>Wochenplan übernehmen</button></div>' +
+        '<div class="tool-group"><button data-action="export-backup">Backup exportieren</button>' +
+        '<button data-action="import-backup">Backup importieren</button></div></div>';
+      editor = editTools + '<div class="manual-editor"><div class="editor-note">Zeiten direkt eingeben. Auf Smartphones wird diese Eingabeansicht automatisch verwendet.</div>' +
         '<div class="editor">' + this._renderEditor() + '</div></div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
