@@ -145,3 +145,38 @@ test("schedule state parser ignores malformed entries and keeps valid presets", 
     { time: 600, preset: "reduced" }
   ]);
 });
+
+test("copying another thermostat plan replaces the full draft and is undoable", () => {
+  const target = [
+    [{ start: 360, end: 420 }],
+    [], [], [], [], [], []
+  ];
+  const card = createCard(target);
+  card._config = { entity: "sensor.target_schedule" };
+  card._hass = {
+    states: {
+      "sensor.source_schedule": {
+        attributes: {
+          friendly_name: "Wohnzimmer Heizplan",
+          weekly_schedule: [
+            { time: 480, preset: "comfort" },
+            { time: 600, preset: "reduced" }
+          ]
+        }
+      }
+    }
+  };
+  card.shadowRoot = {
+    querySelector: () => ({ value: "sensor.source_schedule" })
+  };
+
+  card._copyScheduleFromSelectedThermostat();
+  assert.deepEqual(toPlain(card._draft), [
+    [{ start: 480, end: 600 }],
+    [], [], [], [], [], []
+  ]);
+  assert.match(card._message, /Wohnzimmer Heizplan/);
+
+  card._undo();
+  assert.deepEqual(toPlain(card._draft), target);
+});
