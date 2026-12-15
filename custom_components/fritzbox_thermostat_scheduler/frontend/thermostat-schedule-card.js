@@ -28,7 +28,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._hass = hass;
     // Preserve focused temperature fields while HA sends unrelated state updates.
     var focused = this.shadowRoot && this.shadowRoot.activeElement;
-    if (this._drag || (focused && focused.matches && focused.matches("[data-temperature]"))) return;
+    if (this._drag || (focused && focused.matches && focused.matches("[data-temperature], [data-field]"))) return;
     this._render();
   }
 
@@ -263,7 +263,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       "button:disabled{opacity:.55;cursor:wait}.primary{background:var(--primary-color);color:var(--text-primary-color,white)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color)}",
       ".draw-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.draw-label{font-size:.8rem;color:var(--secondary-text-color);margin-right:3px}.preset-button{border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);padding:7px 11px;border-radius:8px;font-size:.82rem}.preset-button.selected{border-color:var(--primary-color);box-shadow:inset 0 0 0 1px var(--primary-color);background:var(--primary-color);color:var(--text-primary-color,white)}",
       ".draw-preview{position:absolute;top:3px;bottom:3px;z-index:5;pointer-events:none;border-radius:4px;box-sizing:border-box}.draw-preview.comfort{background:var(--warning-color,#e6a23c);opacity:.85}.draw-preview.reduced{background:var(--secondary-background-color);border:2px dashed var(--primary-color);opacity:.95}",
-      ".editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
+      ".schedule-visual{display:block}.manual-editor{display:none}.editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
       ".edit-day{display:grid;grid-template-columns:96px minmax(0,1fr);gap:7px 10px;padding:9px 0;border-bottom:1px solid var(--divider-color)}",
       ".edit-day h4{margin:6px 0 0;font-size:.88rem;font-weight:600}.period{grid-column:2;display:flex;align-items:center;gap:7px}",
       "input{width:105px;box-sizing:border-box;padding:7px 6px;border:1px solid var(--divider-color);border-radius:7px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}",
@@ -272,7 +272,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".empty{grid-column:2;color:var(--secondary-text-color);font-size:.8rem;padding:4px 0}.notice{margin-top:10px;font-size:.82rem;color:var(--success-color,var(--primary-color))}",
       ".error{margin-top:10px;font-size:.82rem;color:var(--error-color)}.pad{padding:16px}",
       ".sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}",
-      "@media(max-width:500px){ha-card{padding:13px}.chart-row,.hours{grid-template-columns:68px 1fr}.edit-day{grid-template-columns:76px minmax(0,1fr)}input{width:92px}.legend{margin-left:76px}}"
+      "@media(max-width:760px){ha-card{padding:13px}ha-card.editing .schedule-visual{display:none}ha-card.editing .manual-editor{display:block}.edit-day{grid-template-columns:minmax(0,1fr);gap:8px}.edit-day h4{grid-column:1;margin:2px 0 0}.period{grid-column:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}.period label{display:flex;flex-direction:column;gap:4px;min-width:0}.period label .sr-only{position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;border:0;color:var(--secondary-text-color);font-size:.75rem}.period input{width:100%;min-width:0;padding:10px 7px;font-size:1rem}.period .to{display:none}.remove{align-self:end;min-height:40px}.add{grid-column:1;min-height:40px}.empty{grid-column:1}.chart-row,.hours{grid-template-columns:68px 1fr}.legend{margin-left:76px}}"
     ].join("");
 
     var drawControls = "";
@@ -283,8 +283,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
         '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
         '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>';
-      editor = '<div class="editor-note">Im Wochenplan diagonal über Uhrzeiten und Wochentage ziehen: Der gleiche Zeitbereich wird auf alle berührten Tage angewendet. Oben Komfort oder Absenkung auswählen. Die Balkenkanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
-        '<div class="editor">' + this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
+      editor = '<div class="manual-editor"><div class="editor-note">Zeiten direkt eingeben. Auf Smartphones wird diese Eingabeansicht automatisch verwendet.</div>' +
+        '<div class="editor">' + this._renderEditor() + '</div></div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
     } else {
@@ -292,7 +292,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     }
 
     this.shadowRoot.innerHTML = "<style>" + styles + "</style>" +
-      '<ha-card><div class="head"><div><h3>' + this._escape(name) + '</h3><div class="subtitle">Wochenzeitplan · 7 Tage</div></div>' +
+      '<ha-card' + (this._editing ? ' class="editing"' : '') + '><div class="head"><div><h3>' + this._escape(name) + '</h3><div class="subtitle">Wochenzeitplan · 7 Tage</div></div>' +
       '<ha-icon icon="mdi:calendar-clock"></ha-icon></div><div class="temps"><div class="temp">Komfort<strong>' +
       this._escape(formatTemp(comfort)) + '</strong></div><div class="temp">Absenkung<strong>' +
       this._escape(formatTemp(reduced)) + "</strong></div></div>" +
@@ -301,7 +301,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       '<label class="temperature-field">Absenkung °C <input class="temperature-input" type="number" min="8" max="28" step="0.5" data-temperature="reduced" value="' +
       this._escape(reduced === undefined || reduced === null ? "" : Number(reduced).toFixed(1)) + '"></label>' +
       '<button class="temperature-save" data-action="save-temperatures"' + (this._busy ? " disabled" : "") + '>Temperaturen speichern</button></div>' +
-      drawControls + this._renderChart(source) + editor +
+      '<div class="schedule-visual">' + drawControls + this._renderChart(source) + '</div>' + editor +
       (this._error ? '<div class="error" role="alert">' + this._escape(this._error) + "</div>" : "") +
       (this._message ? '<div class="notice" role="status">' + this._escape(this._message) + "</div>" : "") + "</ha-card>";
 
