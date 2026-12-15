@@ -183,7 +183,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
           self._formatTime(period.start, false) + '" data-day="' + day + '" data-index="' + index +
           '" data-field="start" aria-label="' + DAY_NAMES[day] + ' Beginn"></label><span class="to">bis</span>' +
           '<label><span class="sr-only">Bis</span><input type="time" step="900" value="' +
-          self._formatTime(period.end, false) + '" data-day="' + day + '" data-index="' + index +
+          self._formatTime(period.end === DAY_MINUTES ? 0 : period.end, false) + '" data-day="' + day + '" data-index="' + index +
           '" data-field="end" aria-label="' + DAY_NAMES[day] + ' Ende"></label>' +
           '<button class="remove" data-action="remove" data-day="' + day + '" data-index="' + index +
           '" aria-label="Zeitraum löschen" title="Zeitraum löschen">×</button></div>';
