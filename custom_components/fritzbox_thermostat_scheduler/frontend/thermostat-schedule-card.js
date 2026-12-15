@@ -176,7 +176,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _exportBackup() {
     try {
       var draft = this._draft || this._makeDraft(this._scheduleFromState(this._hass.states[this._config.entity]));
-      this._validateDraft();
+      this._validateDraft(draft);
       var payload = {
         format: "fritzbox-thermostat-scheduler-backup",
         schema_version: 1,
@@ -206,6 +206,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var picker = document.createElement("input");
     picker.type = "file";
     picker.accept = ".json,application/json";
+    picker.style.display = "none";
+    this.shadowRoot.appendChild(picker);
     picker.addEventListener("change", async () => {
       var file = picker.files && picker.files[0];
       if (!file) {
