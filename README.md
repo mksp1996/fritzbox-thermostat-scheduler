@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.11.0`
+**Version:** `0.11.1`
 
 ## Funktionen
 
@@ -15,6 +15,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 - Wochenplan zwischen Thermostaten übernehmen und als JSON sichern oder wiederherstellen
 - Rückgängig-/Wiederholen-Funktion für Änderungen im Wochenplan
 - Schreibvorgänge werden nach dem Übertragen durch erneutes Auslesen verifiziert
+- Eine leere Woche deaktiviert den Wochen-Timer und setzt die aktuelle Solltemperatur auf die konfigurierte Absenktemperatur
 - Grafische Lovelace-Karte mit Wochenübersicht und Zeit-Editor
 - Lokales regelmäßiges Einlesen der Thermostatdaten
 
@@ -47,7 +48,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.11.0
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.11.1
       type: module
 ```
 
@@ -78,8 +79,11 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.11.0
+## Version 0.11.1
 
+- Fehler beim Speichern einer vollständig leeren Woche behoben: AVM akzeptiert keinen einzelnen Absenk-Schaltpunkt; die leere Woche wird jetzt als deaktivierter Wochen-Timer im manuellen Absenkmodus gespeichert
+- Beim Speichern einer leeren Woche wird die aktuelle Solltemperatur auf die konfigurierte Absenktemperatur gesetzt und anschließend zurückgelesen/verifiziert
+- Leere Eintragslisten sind im Wochenplan-Service zulässig
 - Rückgängig und Wiederholen für Änderungen am Wochenplan
 - Vollständigen Wochenplan eines anderen erkannten FRITZ!Box-Thermostats in den aktuellen Entwurf übernehmen
 - Wochenplan als JSON-Backup exportieren und aus einer passenden Backup-Datei wiederherstellen
