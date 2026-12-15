@@ -178,7 +178,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         self._escape(label) + '">' + handles + '<span class="bar-label">' +
         (width > 13 ? self._escape(label) : "") + "</span></div>";
     }).join("");
-    return '<div class="track" data-day="' + dayIndex + '">' + bars + "</div>";
+    return '<div class="track' + (this._editing ? ' draw-enabled' : '') + '" data-day="' + dayIndex + '">' + bars + "</div>";
   }
 
   _renderChart(draft) {
@@ -239,7 +239,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".temp strong{margin-left:5px;font-weight:600}.hours{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;color:var(--secondary-text-color);font-size:.72rem;margin-bottom:5px}",
       ".hour-labels{display:flex;justify-content:space-between;align-items:center;min-width:0}.hour-labels span{display:block;white-space:nowrap}.chart{display:grid;gap:9px}",
       ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px}.day-name{font-size:.82rem}",
-      ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}",
+      ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}.track.draw-enabled{cursor:crosshair}",
       ".bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--warning-color,#e6a23c);color:#241b0b;font-size:.68rem;line-height:21px;text-align:center;white-space:nowrap;overflow:hidden;padding:0 2px;box-sizing:border-box}",
       ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar-label{pointer-events:none}",
       ".drag-handle{position:absolute;top:0;bottom:0;width:10px;z-index:3;cursor:ew-resize;touch-action:none;background:rgba(0,0,0,.16)}.drag-handle.start{left:0;border-left:3px solid rgba(0,0,0,.4)}.drag-handle.end{right:0;border-right:3px solid rgba(0,0,0,.4)}",
