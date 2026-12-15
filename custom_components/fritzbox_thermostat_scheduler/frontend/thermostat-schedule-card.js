@@ -14,6 +14,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._busy = false;
     this._message = "";
     this._error = "";
+    this._drag = null;
   }
 
   setConfig(config) {
@@ -24,7 +25,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    this._render();
+    // Keep the active pointer target alive until the drag gesture completes.
+    if (!this._drag) this._render();
   }
 
   static getConfigElement() {
@@ -160,14 +162,20 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     return transitions;
   }
 
-  _timeline(intervals) {
+  _timeline(intervals, dayIndex) {
     var self = this;
-    var bars = intervals.map(function (period) {
+    var bars = intervals.map(function (period, index) {
       var left = (period.start / DAY_MINUTES) * 100;
       var width = ((period.end - period.start) / DAY_MINUTES) * 100;
       var label = self._formatTime(period.start, false) + "–" + self._formatTime(period.end, true);
-      return '<div class="bar" style="left:' + left + "%;width:" + width + '%" title="' +
-        self._escape(label) + '">' + (width > 13 ? self._escape(label) : "") + "</div>";
+      var handles = self._editing
+        ? '<span class="drag-handle start" data-drag-edge="start" title="Startzeit ziehen"></span>' +
+          '<span class="drag-handle end" data-drag-edge="end" title="Endzeit ziehen"></span>'
+        : "";
+      return '<div class="bar' + (self._editing ? ' draggable' : '') + '" data-day="' + dayIndex +
+        '" data-index="' + index + '" style="left:' + left + "%;width:" + width + '%" title="' +
+        self._escape(label) + '">' + handles + '<span class="bar-label">' +
+        (width > 13 ? self._escape(label) : "") + "</span></div>";
     }).join("");
     return '<div class="track">' + bars + "</div>";
   }
@@ -176,9 +184,10 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var self = this;
     var rows = draft.map(function (intervals, day) {
       return '<div class="chart-row"><div class="day-name">' + DAY_NAMES[day] + "</div>" +
-        self._timeline(intervals) + "</div>";
+        self._timeline(intervals, day) + "</div>";
     }).join("");
-    return '<div class="hours"><span>00</span><span>06</span><span>12</span><span>18</span><span>24 Uhr</span></div>' +
+    return '<div class="hours"><div class="hours-spacer"></div><div class="hour-labels">' +
+      '<span>00</span><span>06</span><span>12</span><span>18</span><span>24 Uhr</span></div></div>' +
       '<div class="chart">' + rows + '</div><div class="legend">' +
       '<span><i class="comfort-dot"></i>Komfort</span><span><i class="reduced-dot"></i>Absenkung</span></div>';
   }
@@ -226,11 +235,13 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}",
       "h3{margin:0;font-size:1.15rem;font-weight:600}.subtitle{color:var(--secondary-text-color);font-size:.86rem;margin-top:4px}",
       ".temps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 18px}.temp{padding:7px 10px;border-radius:9px;background:var(--secondary-background-color);font-size:.86rem}",
-      ".temp strong{margin-left:5px;font-weight:600}.hours{display:grid;grid-template-columns:78px 1fr;color:var(--secondary-text-color);font-size:.72rem;margin-bottom:5px}",
-      ".hours span{grid-column:2;display:flex;justify-content:space-between}.chart{display:grid;gap:9px}",
-      ".chart-row{display:grid;grid-template-columns:78px 1fr;align-items:center;gap:8px}.day-name{font-size:.82rem}",
+      ".temp strong{margin-left:5px;font-weight:600}.hours{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;color:var(--secondary-text-color);font-size:.72rem;margin-bottom:5px}",
+      ".hour-labels{display:flex;justify-content:space-between;align-items:center;min-width:0}.hour-labels span{display:block;white-space:nowrap}.chart{display:grid;gap:9px}",
+      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px}.day-name{font-size:.82rem}",
       ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}",
       ".bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--warning-color,#e6a23c);color:#241b0b;font-size:.68rem;line-height:21px;text-align:center;white-space:nowrap;overflow:hidden;padding:0 2px;box-sizing:border-box}",
+      ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar-label{pointer-events:none}",
+      ".drag-handle{position:absolute;top:0;bottom:0;width:10px;z-index:3;cursor:ew-resize;touch-action:none;background:rgba(0,0,0,.16)}.drag-handle.start{left:0;border-left:3px solid rgba(0,0,0,.4)}.drag-handle.end{right:0;border-right:3px solid rgba(0,0,0,.4)}",
       ".legend{display:flex;gap:18px;margin:13px 0 4px 86px;color:var(--secondary-text-color);font-size:.75rem}.legend span{display:flex;align-items:center;gap:6px}",
       ".legend i{width:9px;height:9px;border-radius:3px;display:inline-block;background:var(--warning-color,#e6a23c)}.legend .reduced-dot{background:var(--secondary-background-color);border:1px solid var(--divider-color)}",
       ".actions{display:flex;justify-content:flex-end;gap:8px;margin-top:17px}button{border:0;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer}",
@@ -249,7 +260,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
 
     var editor = "";
     if (this._editing) {
-      editor = '<div class="editor"><div class="editor-note">Zeiten im 15-Minuten-Raster. 00:00 als Endzeit bedeutet Mitternacht.</div>' +
+      editor = '<div class="editor"><div class="editor-note">Zeitblöcke im Diagramm ziehen: Mitte verschiebt den Zeitraum, Kanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
         this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
@@ -271,6 +282,102 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this.shadowRoot.querySelectorAll("input[data-field]").forEach(function (input) {
       input.addEventListener("change", function (event) { self._handleTimeChange(event.currentTarget); });
     });
+    this.shadowRoot.querySelectorAll(".bar.draggable").forEach(function (bar) {
+      bar.addEventListener("pointerdown", function (event) { self._beginDrag(event); });
+    });
+  }
+
+  _beginDrag(event) {
+    if (!this._editing || this._busy || this._drag || (event.button !== undefined && event.button !== 0)) return;
+    var bar = event.currentTarget;
+    var day = Number(bar.dataset.day);
+    var index = Number(bar.dataset.index);
+    var period = this._draft && this._draft[day] ? this._draft[day][index] : null;
+    var track = bar.parentElement;
+    if (!period || !track) return;
+
+    var others = this._draft[day].filter(function (item) { return item !== period; });
+    var previousEnd = others.filter(function (item) { return item.end <= period.start; })
+      .reduce(function (value, item) { return Math.max(value, item.end); }, 0);
+    var nextStart = others.filter(function (item) { return item.start >= period.end; })
+      .reduce(function (value, item) { return Math.min(value, item.start); }, DAY_MINUTES);
+    var edge = event.target.closest("[data-drag-edge]");
+    var mode = edge ? edge.dataset.dragEdge : "move";
+    var drag = {
+      bar: bar, day: day, index: index, period: period, mode: mode,
+      pointerId: event.pointerId, startX: event.clientX,
+      trackWidth: track.getBoundingClientRect().width,
+      originalStart: period.start, originalEnd: period.end,
+      previousEnd: previousEnd, nextStart: nextStart
+    };
+    if (!drag.trackWidth) return;
+
+    this._drag = drag;
+    bar.classList.add("dragging");
+    if (typeof bar.setPointerCapture === "function") bar.setPointerCapture(event.pointerId);
+    drag.onMove = (moveEvent) => this._moveDrag(moveEvent);
+    drag.onUp = (upEvent) => {
+      if (upEvent.pointerId === drag.pointerId) this._finishDrag(false);
+    };
+    drag.onCancel = (cancelEvent) => {
+      if (cancelEvent.pointerId === drag.pointerId) this._finishDrag(true);
+    };
+    bar.addEventListener("pointermove", drag.onMove);
+    bar.addEventListener("pointerup", drag.onUp);
+    bar.addEventListener("pointercancel", drag.onCancel);
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  _moveDrag(event) {
+    var drag = this._drag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    var steps = Math.round(((event.clientX - drag.startX) / drag.trackWidth * DAY_MINUTES) / 15);
+    var delta = steps * 15;
+    var period = drag.period;
+    var duration = drag.originalEnd - drag.originalStart;
+    var clamp = function (value, min, max) { return Math.max(min, Math.min(max, value)); };
+
+    if (drag.mode === "start") {
+      period.start = clamp(drag.originalStart + delta, drag.previousEnd, drag.originalEnd - 15);
+    } else if (drag.mode === "end") {
+      period.end = clamp(drag.originalEnd + delta, drag.originalStart + 15, drag.nextStart);
+    } else {
+      period.start = clamp(drag.originalStart + delta, drag.previousEnd, drag.nextStart - duration);
+      period.end = period.start + duration;
+    }
+
+    var left = (period.start / DAY_MINUTES) * 100;
+    var width = ((period.end - period.start) / DAY_MINUTES) * 100;
+    var label = this._formatTime(period.start, false) + "–" + this._formatTime(period.end, true);
+    drag.bar.style.left = left + "%";
+    drag.bar.style.width = width + "%";
+    drag.bar.title = label;
+    var labelElement = drag.bar.querySelector(".bar-label");
+    if (labelElement) labelElement.textContent = width > 13 ? label : "";
+    event.preventDefault();
+  }
+
+  _finishDrag(cancelled) {
+    var drag = this._drag;
+    if (!drag) return;
+    drag.bar.removeEventListener("pointermove", drag.onMove);
+    drag.bar.removeEventListener("pointerup", drag.onUp);
+    drag.bar.removeEventListener("pointercancel", drag.onCancel);
+    if (typeof drag.bar.releasePointerCapture === "function" &&
+        drag.bar.hasPointerCapture && drag.bar.hasPointerCapture(drag.pointerId)) {
+      drag.bar.releasePointerCapture(drag.pointerId);
+    }
+    drag.bar.classList.remove("dragging");
+    if (cancelled) {
+      drag.period.start = drag.originalStart;
+      drag.period.end = drag.originalEnd;
+    }
+    this._draft[drag.day].sort(function (a, b) { return a.start - b.start; });
+    this._drag = null;
+    this._error = "";
+    this._message = "";
+    this._render();
   }
 
   _handleTimeChange(input) {
