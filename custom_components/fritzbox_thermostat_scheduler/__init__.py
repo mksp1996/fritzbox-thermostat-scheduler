@@ -22,7 +22,9 @@ def _find_timer(obj):
     """Find timer object even if firmware wraps unit configuration."""
     if isinstance(obj, dict):
         timer = obj.get("timer")
-        if isinstance(timer, dict) and isinstance(timer.get("weekly"), list):
+        if isinstance(timer, dict) and (
+            isinstance(timer.get("weekly"), list) or "timerMode" in timer
+        ):
             return timer
         for value in obj.values():
             found = _find_timer(value)
@@ -57,8 +59,12 @@ def _unit_data(raw, detail=None, config=None):
     uid = str(raw.get("UID") or raw.get("unitUid") or detail.get("UID") or "")
     thermostat = _find_thermostat_interface(raw, detail, config)
     timer = _find_timer(detail) or _find_timer(config) or _find_timer(raw)
+    timer_mode = str(
+        timer.get("timerMode") or ("weekly" if timer.get("weekly") else "disabled")
+    ).lower()
     entries = []
-    for point in timer.get("weekly", []):
+    weekly = timer.get("weekly", []) if timer_mode != "disabled" else []
+    for point in weekly:
         if not isinstance(point, dict) or "time" not in point:
             continue
         preset = point.get("temperaturePreset")
@@ -79,6 +85,8 @@ def _unit_data(raw, detail=None, config=None):
         "uid": uid,
         "weekly_entries": sorted(entries, key=lambda item: item["time"]),
         "timer": timer,
+        "timer_mode": timer_mode,
+        "set_point_temperature": _temp(thermostat, "setPointTemperature"),
         "comfort_temperature": _temp(thermostat, "comfortTemperature"),
         "reduced_temperature": _temp(thermostat, "reducedTemperature"),
         "thermostat_interface": thermostat,
@@ -166,18 +174,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             (int(item["time"]), str(item["temperaturePreset"]))
             for item in avm_entries
         )
-        await api.async_set_weekly_timer(uid, avm_entries)
+        if not avm_entries:
+            if reduced is None:
+                raise HomeAssistantError(
+                    "Die Absenktemperatur konnte nicht gelesen werden. "
+                    "Der leere Wochenplan wurde nicht gespeichert."
+                )
+            # AVM rejects a one-entry weekly schedule with the "reduced" preset.
+            # An empty week is therefore represented as manual mode at the reduced
+            # target temperature, with the weekly timer disabled.
+            await api.async_disable_weekly_timer(uid)
+            await api.async_set_target_temperature(uid, float(reduced))
+        else:
+            await api.async_set_weekly_timer(uid, avm_entries)
         await coordinator.async_request_refresh()
 
-        # Verify the schedule by reading it back from the FRITZ!Box. Do not report
-        # success merely because the PUT request returned without an HTTP error.
+        # Verify the write by reading the schedule and setpoint back from the FRITZ!Box.
         refreshed = coordinator.data.get(uid, {})
         actual = sorted(
             (int(item["time"]), str(item.get("preset") or "").lower())
             for item in refreshed.get("weekly_entries", [])
             if item.get("preset") in ("comfort", "reduced")
         )
-        if actual != expected:
+        if not avm_entries:
+            actual_setpoint = refreshed.get("set_point_temperature")
+            if (
+                refreshed.get("timer_mode") != "disabled"
+                or actual_setpoint is None
+                or abs(float(actual_setpoint) - float(reduced)) > 0.26
+            ):
+                raise HomeAssistantError(
+                    "Die leere Woche wurde nicht vollständig übernommen. "
+                    "Bitte prüfen, ob der Wochen-Timer deaktiviert und die "
+                    "Absenktemperatur als aktuelle Solltemperatur gesetzt wurde."
+                )
+        elif actual != expected:
             raise HomeAssistantError(
                 "Der Wochenplan wurde an die FRITZ!Box gesendet, stimmt nach dem "
                 "erneuten Auslesen aber nicht vollständig überein. Bitte Verbindung "
@@ -200,13 +231,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         DOMAIN, "set_weekly_schedule", set_schedule,
         schema=vol.Schema({
             vol.Required("unit_uid"): str,
-            vol.Required("entries"): vol.All(
-                [vol.Schema({
+            vol.Required("entries"): [
+                vol.Schema({
                     vol.Required("time"): vol.Coerce(int),
                     vol.Optional("temperature"): vol.Coerce(float),
                     vol.Optional("temperaturePreset"): vol.In(["comfort", "reduced"]),
-                })], vol.Length(min=1)
-            ),
+                })
+            ],
         }),
     )
     hass.services.async_register(
