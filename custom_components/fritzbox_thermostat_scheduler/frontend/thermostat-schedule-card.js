@@ -317,6 +317,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     });
     transitions.sort(function (a, b) { return a.time - b.time; });
     if (transitions.length === 0) {
+      var allWeekEmpty = this._draft.every(function (periods) {
+        return periods.length === 0;
+      });
+      if (allWeekEmpty) return [];
+
       var allWeekComfort = this._draft.every(function (periods) {
         return periods.length === 1 && periods[0].start === 0 && periods[0].end === DAY_MINUTES;
       });
