@@ -27,6 +27,14 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._render();
   }
 
+  static getConfigElement() {
+    return document.createElement("fritzbox-thermostat-schedule-card-editor");
+  }
+
+  static getStubConfig() {
+    return { entity: "" };
+  }
+
   getCardSize() { return 7; }
 
   _escape(value) {
@@ -358,3 +366,45 @@ if (!window.customCards.some(function (card) { return card.type === "fritzbox-th
     preview: true
   });
 }
+
+if (!customElements.get("fritzbox-thermostat-schedule-card-editor")) {
+  class FritzboxThermostatScheduleCardEditor extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._config = { entity: "" };
+      this._hass = null;
+    }
+
+    setConfig(config) {
+      this._config = Object.assign({}, this._config, config || {});
+      this._render();
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      this._render();
+    }
+
+    _render() {
+      if (!this.shadowRoot) return;
+      this.shadowRoot.innerHTML =
+        '<div style="padding:8px 0;color:var(--primary-text-color)">Heizplan-Sensor auswählen</div>' +
+        '<ha-entity-picker label="Heizplan-Entität" allow-custom-entity></ha-entity-picker>';
+      var picker = this.shadowRoot.querySelector("ha-entity-picker");
+      if (this._hass) picker.hass = this._hass;
+      picker.includeDomains = ["sensor"];
+      picker.value = this._config.entity || "";
+      picker.addEventListener("value-changed", (event) => {
+        this._config = Object.assign({}, this._config, { entity: event.detail.value });
+        this.dispatchEvent(new CustomEvent("config-changed", {
+          detail: { config: this._config },
+          bubbles: true,
+          composed: true
+        }));
+      });
+    }
+  }
+  customElements.define("fritzbox-thermostat-schedule-card-editor", FritzboxThermostatScheduleCardEditor);
+}
+
