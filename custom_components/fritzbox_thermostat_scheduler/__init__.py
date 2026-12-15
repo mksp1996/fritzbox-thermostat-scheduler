@@ -162,8 +162,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         f"({reduced}) °C. Bitte die Temperaturen am DECT 302 prüfen."
                     )
             avm_entries.append({"time": int(item["time"]), "temperaturePreset": preset})
+        expected = sorted(
+            (int(item["time"]), str(item["temperaturePreset"]))
+            for item in avm_entries
+        )
         await api.async_set_weekly_timer(uid, avm_entries)
         await coordinator.async_request_refresh()
+
+        # Verify the schedule by reading it back from the FRITZ!Box. Do not report
+        # success merely because the PUT request returned without an HTTP error.
+        refreshed = coordinator.data.get(uid, {})
+        actual = sorted(
+            (int(item["time"]), str(item.get("preset") or "").lower())
+            for item in refreshed.get("weekly_entries", [])
+            if item.get("preset") in ("comfort", "reduced")
+        )
+        if actual != expected:
+            raise HomeAssistantError(
+                "Der Wochenplan wurde an die FRITZ!Box gesendet, stimmt nach dem "
+                "erneuten Auslesen aber nicht vollständig überein. Bitte Verbindung "
+                "und Thermostat prüfen; der Plan wurde nicht als erfolgreich bestätigt."
+            )
 
     hass.data[DOMAIN][entry.entry_id]["write_entries"] = write_entries
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
