@@ -16,6 +16,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._error = "";
     this._drag = null;
     this._drawPreset = "comfort";
+    this._undoStack = [];
+    this._redoStack = [];
   }
 
   setConfig(config) {
@@ -123,6 +125,151 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       }
     }
     return { start: 0, end: 60 };
+  }
+
+  _cloneDraft(draft) {
+    return (draft || []).map(function (periods) {
+      return periods.map(function (period) { return { start: period.start, end: period.end }; });
+    });
+  }
+
+  _recordUndo() {
+    if (!this._draft) return;
+    this._undoStack.push(this._cloneDraft(this._draft));
+    if (this._undoStack.length > 40) this._undoStack.shift();
+    this._redoStack = [];
+  }
+
+  _undo() {
+    if (!this._draft || !this._undoStack.length) return;
+    this._redoStack.push(this._cloneDraft(this._draft));
+    this._draft = this._undoStack.pop();
+    this._error = "";
+    this._message = "Letzte Änderung zurückgenommen.";
+    this._render();
+  }
+
+  _redo() {
+    if (!this._draft || !this._redoStack.length) return;
+    this._undoStack.push(this._cloneDraft(this._draft));
+    this._draft = this._redoStack.pop();
+    this._error = "";
+    this._message = "Änderung wiederhergestellt.";
+    this._render();
+  }
+
+  _otherThermostatOptions() {
+    if (!this._hass || !this._hass.states) return "";
+    var current = this._config ? this._config.entity : "";
+    return Object.keys(this._hass.states).filter((entityId) => {
+      var candidate = this._hass.states[entityId];
+      var attrs = candidate && candidate.attributes ? candidate.attributes : {};
+      return entityId !== current && entityId.startsWith("sensor.") &&
+        attrs.unit_uid && Array.isArray(attrs.weekly_schedule);
+    }).sort().map((entityId) => {
+      var candidate = this._hass.states[entityId];
+      var label = candidate.attributes.friendly_name || entityId;
+      return '<option value="' + this._escape(entityId) + '">' + this._escape(label) + '</option>';
+    }).join("");
+  }
+
+  _exportBackup() {
+    try {
+      var draft = this._draft || this._makeDraft(this._scheduleFromState(this._hass.states[this._config.entity]));
+      this._validateDraft();
+      var payload = {
+        format: "fritzbox-thermostat-scheduler-backup",
+        schema_version: 1,
+        exported_at: new Date().toISOString(),
+        source_entity: this._config.entity,
+        days: this._cloneDraft(draft)
+      };
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = "fritzbox-thermostat-plan.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      this._message = "Wochenplan-Backup wurde heruntergeladen.";
+      this._error = "";
+    } catch (error) {
+      this._error = error && error.message ? error.message : String(error);
+      this._message = "";
+    }
+    this._render();
+  }
+
+  _importBackup() {
+    var picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = ".json,application/json";
+    picker.addEventListener("change", async () => {
+      var file = picker.files && picker.files[0];
+      if (!file) {
+        picker.remove();
+        return;
+      }
+      try {
+        var payload = JSON.parse(await file.text());
+        if (!payload || payload.format !== "fritzbox-thermostat-scheduler-backup" ||
+            payload.schema_version !== 1 || !Array.isArray(payload.days) || payload.days.length !== 7) {
+          throw new Error("Die Datei ist kein unterstütztes Wochenplan-Backup.");
+        }
+        var imported = this._cloneDraft(payload.days);
+        var previous = this._draft;
+        this._draft = imported;
+        try {
+          this._validateDraft();
+        } catch (validationError) {
+          this._draft = previous;
+          throw validationError;
+        }
+        this._recordUndo();
+        this._draft = imported;
+        this._editing = true;
+        this._message = "Backup geladen. Bitte den Wochenplan prüfen und speichern.";
+        this._error = "";
+      } catch (error) {
+        this._error = error && error.message ? error.message : String(error);
+        this._message = "";
+      }
+      picker.remove();
+      this._render();
+    });
+    // The click occurs directly in the user's button action to open the native file chooser.
+    picker.click();
+  }
+
+  _copyScheduleFromSelectedThermostat() {
+    var picker = this.shadowRoot.querySelector("[data-copy-source]");
+    var entityId = picker ? picker.value : "";
+    var source = entityId && this._hass.states[entityId];
+    if (!source || !source.attributes || !Array.isArray(source.attributes.weekly_schedule)) {
+      this._error = "Bitte einen Quell-Thermostat mit verfügbarem Wochenplan auswählen.";
+      this._render();
+      return;
+    }
+    var imported = this._makeDraft(this._scheduleFromState(source));
+    var previous = this._draft;
+    this._draft = imported;
+    try {
+      this._validateDraft();
+    } catch (error) {
+      this._draft = previous;
+      this._error = error.message || String(error);
+      this._render();
+      return;
+    }
+    this._draft = previous;
+    this._recordUndo();
+    this._draft = imported;
+    this._message = "Wochenplan von " +
+      (source.attributes.friendly_name || entityId) + " übernommen. Bitte prüfen und speichern.";
+    this._error = "";
+    this._render();
   }
 
   _validateDraft() {
@@ -396,6 +543,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       row.classList.remove("copy-target");
     });
     if (!cancelled && drag.targetDay !== drag.sourceDay) {
+      this._recordUndo();
       var low = Math.min(drag.sourceDay, drag.targetDay);
       var high = Math.max(drag.sourceDay, drag.targetDay);
       for (var day = low; day <= high; day += 1) {
@@ -555,6 +703,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
           this._error = DAY_NAMES[invalidDay] + ": maximal 8 Komfortzeiträume.";
           this._message = "";
         } else {
+          this._recordUndo();
           updates.forEach((update) => { this._draft[update.day] = update.periods; });
           this._error = "";
           var rangeLabel = lowDay === highDay
@@ -739,6 +888,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (!cancelled && drag.valid !== false) {
       var start = drag.currentStart === undefined ? drag.originalStart : drag.currentStart;
       var end = drag.currentEnd === undefined ? drag.originalEnd : drag.currentEnd;
+      if (start !== drag.originalStart || end !== drag.originalEnd ||
+          (drag.mode === "move" && drag.targetDay !== drag.day)) this._recordUndo();
       drag.period.start = start;
       drag.period.end = end;
 
@@ -777,7 +928,9 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var index = Number(input.dataset.index);
     var field = input.dataset.field;
     try {
-      this._draft[day][index][field] = this._parseTime(input.value, field === "end");
+      var parsed = this._parseTime(input.value, field === "end");
+      if (this._draft[day][index][field] !== parsed) this._recordUndo();
+      this._draft[day][index][field] = parsed;
       this._draft[day].sort(function (a, b) { return a.start - b.start; });
       this._error = "";
       this._message = "";
@@ -842,6 +995,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var index = Number(button.dataset.index);
     this._error = "";
     this._message = "";
+    if (action === "undo") { this._undo(); return; }
+    if (action === "redo") { this._redo(); return; }
+    if (action === "copy-schedule") { this._copyScheduleFromSelectedThermostat(); return; }
+    if (action === "export-backup") { this._exportBackup(); return; }
+    if (action === "import-backup") { this._importBackup(); return; }
     if (action === "save-temperatures") {
       await this._saveTemperatures();
       return;
@@ -854,6 +1012,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (action === "edit") {
       var state = this._hass.states[this._config.entity];
       this._draft = this._makeDraft(this._scheduleFromState(state));
+      this._undoStack = [];
+      this._redoStack = [];
       this._editing = true;
       this._render();
       return;
@@ -861,12 +1021,15 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (action === "cancel") {
       this._editing = false;
       this._draft = null;
+      this._undoStack = [];
+      this._redoStack = [];
       this._render();
       return;
     }
     if (action === "add") {
       if (this._draft[day].length >= 8) this._error = DAY_NAMES[day] + ": maximal 8 Komfortzeiträume.";
       else {
+        this._recordUndo();
         this._draft[day].push(this._defaultInterval(this._draft[day]));
         this._draft[day].sort(function (a, b) { return a.start - b.start; });
       }
@@ -874,6 +1037,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       return;
     }
     if (action === "remove") {
+      this._recordUndo();
       this._draft[day].splice(index, 1);
       this._render();
       return;
@@ -901,6 +1065,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       this._busy = false;
       this._editing = false;
       this._draft = null;
+      this._undoStack = [];
+      this._redoStack = [];
       this._message = "Heizplan erfolgreich an die FRITZ!Box übertragen.";
       this._render();
     } catch (error) {
