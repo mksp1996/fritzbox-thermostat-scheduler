@@ -15,6 +15,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._message = "";
     this._error = "";
     this._drag = null;
+    this._drawPreset = "comfort";
   }
 
   setConfig(config) {
@@ -177,7 +178,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         self._escape(label) + '">' + handles + '<span class="bar-label">' +
         (width > 13 ? self._escape(label) : "") + "</span></div>";
     }).join("");
-    return '<div class="track">' + bars + "</div>";
+    return '<div class="track" data-day="' + dayIndex + '">' + bars + "</div>";
   }
 
   _renderChart(draft) {
@@ -246,6 +247,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".legend i{width:9px;height:9px;border-radius:3px;display:inline-block;background:var(--warning-color,#e6a23c)}.legend .reduced-dot{background:var(--secondary-background-color);border:1px solid var(--divider-color)}",
       ".actions{display:flex;justify-content:flex-end;gap:8px;margin-top:17px}button{border:0;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer}",
       "button:disabled{opacity:.55;cursor:wait}.primary{background:var(--primary-color);color:var(--text-primary-color,white)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color)}",
+      ".draw-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.draw-label{font-size:.8rem;color:var(--secondary-text-color);margin-right:3px}.preset-button{border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);padding:7px 11px;border-radius:8px;font-size:.82rem}.preset-button.selected{border-color:var(--primary-color);box-shadow:inset 0 0 0 1px var(--primary-color);background:var(--primary-color);color:var(--text-primary-color,white)}",
+      ".draw-preview{position:absolute;top:3px;bottom:3px;z-index:5;pointer-events:none;border-radius:4px;box-sizing:border-box}.draw-preview.comfort{background:var(--warning-color,#e6a23c);opacity:.85}.draw-preview.reduced{background:var(--secondary-background-color);border:2px dashed var(--primary-color);opacity:.95}",
       ".editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
       ".edit-day{display:grid;grid-template-columns:96px minmax(0,1fr);gap:7px 10px;padding:9px 0;border-bottom:1px solid var(--divider-color)}",
       ".edit-day h4{margin:6px 0 0;font-size:.88rem;font-weight:600}.period{grid-column:2;display:flex;align-items:center;gap:7px}",
@@ -260,8 +263,13 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
 
     var editor = "";
     if (this._editing) {
-      editor = '<div class="editor"><div class="editor-note">Zeitblöcke im Diagramm ziehen: Mitte verschiebt den Zeitraum, Kanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
-        this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
+      editor = '<div class="draw-tools"><span class="draw-label">Zeitraum einzeichnen:</span>' +
+        '<button class="preset-button' + (this._drawPreset === "comfort" ? ' selected' : '') +
+        '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
+        '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
+        '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>' +
+        '<div class="editor-note">Auf einer Tageszeile ziehen, um einen Zeitraum einzuzeichnen. Vorhandene Balken lassen sich verschieben oder an den Kanten ändern. 15-Minuten-Raster.</div>' +
+        '<div class="editor">' + this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
     } else {
@@ -285,6 +293,136 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".bar.draggable").forEach(function (bar) {
       bar.addEventListener("pointerdown", function (event) { self._beginDrag(event); });
     });
+    this.shadowRoot.querySelectorAll(".track").forEach(function (track) {
+      track.addEventListener("pointerdown", function (event) { self._beginDraw(event); });
+    });
+  }
+
+  _snapMinute(clientX, track) {
+    var rect = track.getBoundingClientRect();
+    if (!rect.width) return 0;
+    var fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Math.max(0, Math.min(DAY_MINUTES, Math.round((fraction * DAY_MINUTES) / 15) * 15));
+  }
+
+  _beginDraw(event) {
+    if (!this._editing || this._busy || this._drag ||
+        (event.button !== undefined && event.button !== 0) ||
+        event.target.closest(".bar")) return;
+
+    var track = event.currentTarget;
+    var day = Number(track.dataset.day);
+    var startMinute = this._snapMinute(event.clientX, track);
+    startMinute = Math.min(startMinute, DAY_MINUTES - 15);
+    var preview = document.createElement("div");
+    preview.className = "draw-preview " + this._drawPreset;
+    track.appendChild(preview);
+
+    var drag = {
+      kind: "draw",
+      track: track,
+      day: day,
+      preset: this._drawPreset,
+      pointerId: event.pointerId,
+      startMinute: startMinute,
+      currentMinute: startMinute,
+      preview: preview
+    };
+    this._drag = drag;
+    if (typeof track.setPointerCapture === "function") track.setPointerCapture(event.pointerId);
+    drag.onMove = (moveEvent) => this._moveDraw(moveEvent);
+    drag.onUp = (upEvent) => {
+      if (upEvent.pointerId === drag.pointerId) this._finishDraw(false);
+    };
+    drag.onCancel = (cancelEvent) => {
+      if (cancelEvent.pointerId === drag.pointerId) this._finishDraw(true);
+    };
+    track.addEventListener("pointermove", drag.onMove);
+    track.addEventListener("pointerup", drag.onUp);
+    track.addEventListener("pointercancel", drag.onCancel);
+    this._updateDrawPreview(drag);
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  _updateDrawPreview(drag) {
+    var start = Math.min(drag.startMinute, drag.currentMinute);
+    var end = Math.max(drag.startMinute, drag.currentMinute);
+    drag.preview.style.left = (start / DAY_MINUTES * 100) + "%";
+    drag.preview.style.width = (Math.max(15, end - start) / DAY_MINUTES * 100) + "%";
+  }
+
+  _moveDraw(event) {
+    var drag = this._drag;
+    if (!drag || drag.kind !== "draw" || event.pointerId !== drag.pointerId) return;
+    drag.currentMinute = this._snapMinute(event.clientX, drag.track);
+    this._updateDrawPreview(drag);
+    event.preventDefault();
+  }
+
+  _mergeComfortPeriods(periods) {
+    var sorted = periods.slice().sort(function (a, b) { return a.start - b.start; });
+    var merged = [];
+    sorted.forEach(function (period) {
+      var last = merged[merged.length - 1];
+      if (last && period.start <= last.end) {
+        last.end = Math.max(last.end, period.end);
+      } else {
+        merged.push({ start: period.start, end: period.end });
+      }
+    });
+    return merged;
+  }
+
+  _subtractReducedPeriod(periods, start, end) {
+    var result = [];
+    periods.forEach(function (period) {
+      if (end <= period.start || start >= period.end) {
+        result.push({ start: period.start, end: period.end });
+        return;
+      }
+      if (start > period.start) result.push({ start: period.start, end: start });
+      if (end < period.end) result.push({ start: end, end: period.end });
+    });
+    return result;
+  }
+
+  _finishDraw(cancelled) {
+    var drag = this._drag;
+    if (!drag || drag.kind !== "draw") return;
+
+    drag.track.removeEventListener("pointermove", drag.onMove);
+    drag.track.removeEventListener("pointerup", drag.onUp);
+    drag.track.removeEventListener("pointercancel", drag.onCancel);
+    if (typeof drag.track.releasePointerCapture === "function" &&
+        drag.track.hasPointerCapture && drag.track.hasPointerCapture(drag.pointerId)) {
+      drag.track.releasePointerCapture(drag.pointerId);
+    }
+    drag.preview.remove();
+    this._drag = null;
+
+    if (!cancelled) {
+      var start = Math.min(drag.startMinute, drag.currentMinute);
+      var end = Math.max(drag.startMinute, drag.currentMinute);
+      if (end - start < 15) {
+        this._error = "Bitte mindestens 15 Minuten weit ziehen.";
+      } else {
+        var oldPeriods = this._draft[drag.day];
+        var updated = drag.preset === "comfort"
+          ? this._mergeComfortPeriods(oldPeriods.concat([{ start: start, end: end }]))
+          : this._subtractReducedPeriod(oldPeriods, start, end);
+        if (updated.length > 8) {
+          this._error = DAY_NAMES[drag.day] + ": maximal 8 Komfortzeiträume.";
+        } else {
+          this._draft[drag.day] = updated;
+          this._error = "";
+          this._message = drag.preset === "comfort"
+            ? "Komfortzeit eingezeichnet."
+            : "Absenkzeit eingezeichnet.";
+        }
+      }
+    }
+    this._render();
   }
 
   _beginDrag(event) {
@@ -401,6 +539,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var index = Number(button.dataset.index);
     this._error = "";
     this._message = "";
+    if (action === "preset-comfort" || action === "preset-reduced") {
+      this._drawPreset = action === "preset-comfort" ? "comfort" : "reduced";
+      this._render();
+      return;
+    }
     if (action === "edit") {
       var state = this._hass.states[this._config.entity];
       this._draft = this._makeDraft(this._scheduleFromState(state));
