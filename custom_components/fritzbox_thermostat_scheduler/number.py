@@ -51,6 +51,14 @@ class ThermostatPresetNumber(CoordinatorEntity, NumberEntity):
             else "reduced_temperature"
         )
 
+    @property
+    def extra_state_attributes(self):
+        """Expose a stable lookup key for the dashboard's temperature controls."""
+        return {
+            "unit_uid": self.uid,
+            "preset": "comfort" if self.preset == "comfortTemperature" else "reduced",
+        }
+
     async def async_set_native_value(self, value: float) -> None:
         await self.api.async_set_thermostat_temperature(self.uid, self.preset, value)
         await self.coordinator.async_request_refresh()
