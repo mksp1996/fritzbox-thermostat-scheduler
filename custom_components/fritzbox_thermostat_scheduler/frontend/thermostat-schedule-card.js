@@ -26,8 +26,10 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    // Keep the active pointer target alive until the drag gesture completes.
-    if (!this._drag) this._render();
+    // Preserve focused temperature fields while HA sends unrelated state updates.
+    var focused = this.shadowRoot && this.shadowRoot.activeElement;
+    if (this._drag || (focused && focused.matches && focused.matches("[data-temperature]"))) return;
+    this._render();
   }
 
   static getConfigElement() {
@@ -56,6 +58,15 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value || "");
     if (!match) throw new Error("Bitte gültige Uhrzeiten eingeben.");
     return Number(match[1]) * 60 + Number(match[2]);
+  }
+
+  _findPresetEntity(unitUid, preset) {
+    if (!this._hass || !unitUid) return null;
+    return Object.keys(this._hass.states).find((entityId) => {
+      var candidate = this._hass.states[entityId];
+      var attrs = candidate && candidate.attributes ? candidate.attributes : {};
+      return attrs.unit_uid === unitUid && attrs.preset === preset;
+    }) || null;
   }
 
   _scheduleFromState(state) {
@@ -184,8 +195,12 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _renderChart(draft) {
     var self = this;
     var rows = draft.map(function (intervals, day) {
-      return '<div class="chart-row"><div class="day-name">' + DAY_NAMES[day] + "</div>" +
-        self._timeline(intervals, day) + "</div>";
+      var copyHandle = self._editing
+        ? '<button class="copy-day-handle" data-copy-day="' + day + '" title="Tagesplan auf andere Tage kopieren" aria-label="' +
+          DAY_NAMES[day] + ' kopieren">↕</button>'
+        : "";
+      return '<div class="chart-row" data-day-row="' + day + '"><div class="day-name"><span>' +
+        DAY_NAMES[day] + "</span>" + copyHandle + "</div>" + self._timeline(intervals, day) + "</div>";
     }).join("");
     return '<div class="hours"><div class="hours-spacer"></div><div class="hour-labels">' +
       '<span>00</span><span>06</span><span>12</span><span>18</span><span>24 Uhr</span></div></div>' +
@@ -235,10 +250,10 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ":host{display:block} ha-card{padding:18px;color:var(--primary-text-color)}",
       ".head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}",
       "h3{margin:0;font-size:1.15rem;font-weight:600}.subtitle{color:var(--secondary-text-color);font-size:.86rem;margin-top:4px}",
-      ".temps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 18px}.temp{padding:7px 10px;border-radius:9px;background:var(--secondary-background-color);font-size:.86rem}",
+      ".temps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 12px}.temp{padding:7px 10px;border-radius:9px;background:var(--secondary-background-color);font-size:.86rem}.temperature-editor{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 18px}.temperature-field{display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:9px;background:var(--secondary-background-color);font-size:.82rem}.temperature-input{width:64px;padding:6px;border:1px solid var(--divider-color);border-radius:7px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;text-align:center}.temperature-save{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);padding:7px 10px;border-radius:8px;font-size:.82rem}",
       ".temp strong{margin-left:5px;font-weight:600}.hours{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;color:var(--secondary-text-color);font-size:.72rem;margin-bottom:5px}",
       ".hour-labels{display:flex;justify-content:space-between;align-items:center;min-width:0}.hour-labels span{display:block;white-space:nowrap}.chart{display:grid;gap:9px}",
-      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px}.day-name{font-size:.82rem}",
+      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px;border-radius:7px;padding:1px 3px;margin:0 -3px}.chart-row.copy-target{background:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 13%,transparent);outline:1px dashed var(--primary-color)}.day-name{font-size:.82rem;display:flex;align-items:center;justify-content:space-between;gap:3px}.copy-day-handle{background:transparent;color:var(--secondary-text-color);padding:0 4px;line-height:1.2;font-size:1.15rem;cursor:grab;touch-action:none}.copy-day-handle:active{color:var(--primary-color)}",
       ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}.track.draw-enabled{cursor:crosshair}",
       ".bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--warning-color,#e6a23c);color:#241b0b;font-size:.68rem;line-height:21px;text-align:center;white-space:nowrap;overflow:hidden;padding:0 2px;box-sizing:border-box}",
       ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar-label{pointer-events:none}",
@@ -281,7 +296,13 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       '<ha-card><div class="head"><div><h3>' + this._escape(name) + '</h3><div class="subtitle">Wochenzeitplan · 7 Tage</div></div>' +
       '<ha-icon icon="mdi:calendar-clock"></ha-icon></div><div class="temps"><div class="temp">Komfort<strong>' +
       this._escape(formatTemp(comfort)) + '</strong></div><div class="temp">Absenkung<strong>' +
-      this._escape(formatTemp(reduced)) + "</strong></div></div>" + drawControls + this._renderChart(source) + editor +
+      this._escape(formatTemp(reduced)) + "</strong></div></div>" +
+      '<div class="temperature-editor"><label class="temperature-field">Komfort °C <input class="temperature-input" type="number" min="8" max="28" step="0.5" data-temperature="comfort" value="' +
+      this._escape(comfort === undefined || comfort === null ? "" : Number(comfort).toFixed(1)) + '"></label>' +
+      '<label class="temperature-field">Absenkung °C <input class="temperature-input" type="number" min="8" max="28" step="0.5" data-temperature="reduced" value="' +
+      this._escape(reduced === undefined || reduced === null ? "" : Number(reduced).toFixed(1)) + '"></label>' +
+      '<button class="temperature-save" data-action="save-temperatures"' + (this._busy ? " disabled" : "") + '>Temperaturen speichern</button></div>' +
+      drawControls + this._renderChart(source) + editor +
       (this._error ? '<div class="error" role="alert">' + this._escape(this._error) + "</div>" : "") +
       (this._message ? '<div class="notice" role="status">' + this._escape(this._message) + "</div>" : "") + "</ha-card>";
 
@@ -297,6 +318,93 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".track").forEach(function (track) {
       track.addEventListener("pointerdown", function (event) { self._beginDraw(event); });
     });
+    this.shadowRoot.querySelectorAll(".copy-day-handle").forEach(function (handle) {
+      handle.addEventListener("pointerdown", function (event) { self._beginCopyDay(event); });
+    });
+  }
+
+  _beginCopyDay(event) {
+    if (!this._editing || this._busy || this._drag ||
+        (event.button !== undefined && event.button !== 0)) return;
+    var handle = event.currentTarget;
+    var sourceDay = Number(handle.dataset.copyDay);
+    var snapshot = (this._draft[sourceDay] || []).map(function (period) {
+      return { start: period.start, end: period.end };
+    });
+    var drag = {
+      kind: "copy-day",
+      handle: handle,
+      sourceDay: sourceDay,
+      targetDay: sourceDay,
+      snapshot: snapshot,
+      pointerId: event.pointerId
+    };
+    this._drag = drag;
+    if (typeof handle.setPointerCapture === "function") handle.setPointerCapture(event.pointerId);
+    drag.onMove = (moveEvent) => this._moveCopyDay(moveEvent);
+    drag.onUp = (upEvent) => {
+      if (upEvent.pointerId === drag.pointerId) this._finishCopyDay(false);
+    };
+    drag.onCancel = (cancelEvent) => {
+      if (cancelEvent.pointerId === drag.pointerId) this._finishCopyDay(true);
+    };
+    handle.addEventListener("pointermove", drag.onMove);
+    handle.addEventListener("pointerup", drag.onUp);
+    handle.addEventListener("pointercancel", drag.onCancel);
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  _moveCopyDay(event) {
+    var drag = this._drag;
+    if (!drag || drag.kind !== "copy-day" || event.pointerId !== drag.pointerId) return;
+    var rows = Array.from(this.shadowRoot.querySelectorAll(".chart-row[data-day-row]"));
+    if (!rows.length) return;
+    var nearest = rows.reduce(function (best, row) {
+      var rect = row.getBoundingClientRect();
+      var center = rect.top + rect.height / 2;
+      var distance = Math.abs(event.clientY - center);
+      return !best || distance < best.distance ? { day: Number(row.dataset.dayRow), distance: distance } : best;
+    }, null);
+    drag.targetDay = nearest ? nearest.day : drag.sourceDay;
+    var low = Math.min(drag.sourceDay, drag.targetDay);
+    var high = Math.max(drag.sourceDay, drag.targetDay);
+    rows.forEach(function (row) {
+      var day = Number(row.dataset.dayRow);
+      row.classList.toggle("copy-target", day !== drag.sourceDay && day >= low && day <= high);
+    });
+    event.preventDefault();
+  }
+
+  _finishCopyDay(cancelled) {
+    var drag = this._drag;
+    if (!drag || drag.kind !== "copy-day") return;
+    drag.handle.removeEventListener("pointermove", drag.onMove);
+    drag.handle.removeEventListener("pointerup", drag.onUp);
+    drag.handle.removeEventListener("pointercancel", drag.onCancel);
+    if (typeof drag.handle.releasePointerCapture === "function" &&
+        drag.handle.hasPointerCapture && drag.handle.hasPointerCapture(drag.pointerId)) {
+      drag.handle.releasePointerCapture(drag.pointerId);
+    }
+    this.shadowRoot.querySelectorAll(".chart-row.copy-target").forEach(function (row) {
+      row.classList.remove("copy-target");
+    });
+    if (!cancelled && drag.targetDay !== drag.sourceDay) {
+      var low = Math.min(drag.sourceDay, drag.targetDay);
+      var high = Math.max(drag.sourceDay, drag.targetDay);
+      for (var day = low; day <= high; day += 1) {
+        if (day !== drag.sourceDay) {
+          this._draft[day] = drag.snapshot.map(function (period) {
+            return { start: period.start, end: period.end };
+          });
+        }
+      }
+      this._message = "Tagesplan von " + DAY_NAMES[drag.sourceDay] +
+        " auf " + (high - low) + " weiteren Tag(e) kopiert.";
+      this._error = "";
+    }
+    this._drag = null;
+    this._render();
   }
 
   _snapMinute(clientX, track) {
@@ -537,12 +645,65 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._render();
   }
 
+  async _saveTemperatures() {
+    var state = this._hass.states[this._config.entity];
+    var unitUid = state && state.attributes ? state.attributes.unit_uid : null;
+    var comfortInput = this.shadowRoot.querySelector('[data-temperature="comfort"]');
+    var reducedInput = this.shadowRoot.querySelector('[data-temperature="reduced"]');
+    var comfort = comfortInput ? Number(comfortInput.value) : NaN;
+    var reduced = reducedInput ? Number(reducedInput.value) : NaN;
+
+    if (!unitUid) {
+      this._error = "Die Heizplan-Entität enthält keine unit_uid.";
+      this._render();
+      return;
+    }
+    if (!Number.isFinite(comfort) || !Number.isFinite(reduced) ||
+        comfort < 8 || comfort > 28 || reduced < 8 || reduced > 28 ||
+        comfort * 2 % 1 !== 0 || reduced * 2 % 1 !== 0) {
+      this._error = "Temperaturen müssen zwischen 8 und 28 °C in 0,5-Grad-Schritten liegen.";
+      return;
+    }
+    var comfortEntity = this._findPresetEntity(unitUid, "comfort");
+    var reducedEntity = this._findPresetEntity(unitUid, "reduced");
+    if (!comfortEntity || !reducedEntity) {
+      this._error = "Die Temperatur-Entitäten wurden nicht gefunden. Bitte die Integration aktualisieren.";
+      return;
+    }
+
+    try {
+      this._busy = true;
+      this._error = "";
+      this._message = "";
+      this._render();
+      await this._hass.callService("number", "set_value", {
+        entity_id: comfortEntity,
+        value: comfort
+      });
+      await this._hass.callService("number", "set_value", {
+        entity_id: reducedEntity,
+        value: reduced
+      });
+      this._busy = false;
+      this._message = "Komfort- und Absenktemperatur gespeichert.";
+      this._render();
+    } catch (error) {
+      this._busy = false;
+      this._error = error && error.message ? error.message : String(error);
+      this._render();
+    }
+  }
+
   async _handleAction(button) {
     var action = button.dataset.action;
     var day = Number(button.dataset.day);
     var index = Number(button.dataset.index);
     this._error = "";
     this._message = "";
+    if (action === "save-temperatures") {
+      await this._saveTemperatures();
+      return;
+    }
     if (action === "preset-comfort" || action === "preset-reduced") {
       this._drawPreset = action === "preset-comfort" ? "comfort" : "reduced";
       this._render();
