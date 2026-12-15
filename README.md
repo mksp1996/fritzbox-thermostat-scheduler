@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.10.2`
+**Version:** `0.10.3`
 
 ## Funktionen
 
@@ -44,11 +44,11 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.2
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.3
       type: module
 ```
 
-Die Karte zeigt Komfortzeiten für Montag bis Sonntag und kann diese bearbeiten. Zeiten werden im 15-Minuten-Raster eingegeben. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
+Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Im Bearbeitungsmodus kann oben zwischen **Komfort** und **Absenkung** gewählt werden. Durch Ziehen auf einer Tageszeile lassen sich neue Zeiträume im 15-Minuten-Raster einzeichnen: Komfort wird hinzugefügt, Absenkung nimmt den markierten Abschnitt aus bestehenden Komfortzeiten heraus. Vorhandene Komfortbalken können verschoben oder an den Kanten verlängert und verkürzt werden. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
 
 ## Manuelle Installation
 
@@ -75,11 +75,13 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.10.2
+## Version 0.10.3
 
+- Komfort- und Absenkmodus zum Einzeichnen neuer Zeiträume
+- Neue Zeiträume können direkt per Ziehen auf der Tages-Zeitachse erstellt werden
+- Absenkzeiten können Komfortabschnitte gezielt aus dem Plan herausnehmen
 - Stundenmarken 00, 06, 12, 18 und 24 stehen horizontal oberhalb der Zeitachse
-- Komfortzeiträume können im Bearbeitungsmodus per Ziehen verschoben werden
-- Start- und Endzeiten lassen sich an den Balkenkanten im 15-Minuten-Raster verändern
+- Komfortzeiträume können verschoben sowie an den Kanten verändert werden
 - Entitätsauswahl im Karten-Editor bleibt beim Öffnen stabil
 
 - Neue grafische Lovelace-Karte für den Wochenzeitplan
