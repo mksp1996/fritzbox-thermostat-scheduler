@@ -195,12 +195,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _renderChart(draft) {
     var self = this;
     var rows = draft.map(function (intervals, day) {
-      var copyHandle = self._editing
-        ? '<button class="copy-day-handle" data-copy-day="' + day + '" title="Tagesplan auf andere Tage kopieren" aria-label="' +
-          DAY_NAMES[day] + ' kopieren">↕</button>'
-        : "";
-      return '<div class="chart-row" data-day-row="' + day + '"><div class="day-name"><span>' +
-        DAY_NAMES[day] + "</span>" + copyHandle + "</div>" + self._timeline(intervals, day) + "</div>";
+      var copyHandle = self._editing ? '<span class="copy-day-handle" aria-hidden="true">⠿</span>' : "";
+      return '<div class="chart-row" data-day-row="' + day + '"><div class="day-name' +
+        (self._editing ? ' day-copy-source' : '') + '" data-copy-day="' + (self._editing ? day : '') +
+        '" title="' + (self._editing ? 'Tagesplan greifen und auf andere Wochentage ziehen' : '') + '">' +
+        copyHandle + '<span>' + DAY_NAMES[day] + "</span></div>" + self._timeline(intervals, day) + "</div>";
     }).join("");
     return '<div class="hours"><div class="hours-spacer"></div><div class="hour-labels">' +
       '<span>00</span><span>06</span><span>12</span><span>18</span><span>24 Uhr</span></div></div>' +
@@ -253,7 +252,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".temps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 12px}.temp{padding:7px 10px;border-radius:9px;background:var(--secondary-background-color);font-size:.86rem}.temperature-editor{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 18px}.temperature-field{display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:9px;background:var(--secondary-background-color);font-size:.82rem}.temperature-input{width:64px;padding:6px;border:1px solid var(--divider-color);border-radius:7px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;text-align:center}.temperature-save{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);padding:7px 10px;border-radius:8px;font-size:.82rem}",
       ".temp strong{margin-left:5px;font-weight:600}.hours{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;color:var(--secondary-text-color);font-size:.72rem;margin-bottom:5px}",
       ".hour-labels{display:flex;justify-content:space-between;align-items:center;min-width:0}.hour-labels span{display:block;white-space:nowrap}.chart{display:grid;gap:9px}",
-      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px;border-radius:7px;padding:1px 3px;margin:0 -3px}.chart-row.copy-target{background:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 13%,transparent);outline:1px dashed var(--primary-color)}.day-name{font-size:.82rem;display:flex;align-items:center;justify-content:space-between;gap:3px}.copy-day-handle{background:var(--secondary-background-color);border:1px solid var(--divider-color);color:var(--secondary-text-color);padding:3px 7px;line-height:1.2;font-size:1.15rem;border-radius:6px;cursor:grab;touch-action:none;user-select:none;min-width:28px;min-height:28px}.copy-day-handle:active{color:var(--primary-color);border-color:var(--primary-color)}",
+      ".chart-row{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;gap:8px;border-radius:7px;padding:1px 3px;margin:0 -3px}.chart-row.copy-target{background:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 13%,transparent);outline:1px dashed var(--primary-color)}.day-name{font-size:.82rem;display:flex;align-items:center;justify-content:flex-start;gap:5px}.day-name.day-copy-source{cursor:grab;touch-action:none;user-select:none}.day-name.day-copy-source:active{color:var(--primary-color)}.copy-day-handle{color:var(--secondary-text-color);font-size:1.1rem;line-height:1}",
       ".track{position:relative;height:27px;border-radius:6px;overflow:hidden;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--divider-color) calc(25% - 1px),var(--divider-color) 25%),var(--secondary-background-color)}.track.draw-enabled{cursor:crosshair;touch-action:none;user-select:none}",
       ".bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:var(--warning-color,#e6a23c);color:#241b0b;font-size:.68rem;line-height:21px;text-align:center;white-space:nowrap;overflow:hidden;padding:0 2px;box-sizing:border-box}",
       ".bar.draggable{cursor:grab;touch-action:none;user-select:none}.bar.dragging{z-index:8;cursor:grabbing;filter:brightness(.93)}.bar-label{pointer-events:none}.track.draw-enabled:active{cursor:crosshair}",
@@ -318,7 +317,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".track").forEach(function (track) {
       track.addEventListener("pointerdown", function (event) { self._beginDraw(event); });
     });
-    this.shadowRoot.querySelectorAll(".copy-day-handle").forEach(function (handle) {
+    this.shadowRoot.querySelectorAll(".day-copy-source[data-copy-day]").forEach(function (handle) {
       handle.addEventListener("pointerdown", function (event) { self._beginCopyDay(event); });
     });
   }
