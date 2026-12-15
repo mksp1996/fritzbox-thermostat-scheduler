@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.10.5`
+**Version:** `0.10.6`
 
 ## Funktionen
 
@@ -44,7 +44,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.5
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.6
       type: module
 ```
 
@@ -74,6 +74,13 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 ## Symbol
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
+
+## Version 0.10.6
+
+- Komfortzeiträume können zweidimensional innerhalb des Wochenplans verschoben werden: horizontal für die Uhrzeit und vertikal für den Wochentag
+- Während des Ziehens wird der Balken direkt in der Ziel-Tageszeile angezeigt
+- Ungültige Zielpositionen mit Überschneidungen oder mehr als acht Zeiträumen werden angezeigt und nicht übernommen
+- Start- und Endkanten bleiben zum separaten Anpassen der Uhrzeit nutzbar
 
 ## Version 0.10.5
 
