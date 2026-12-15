@@ -140,10 +140,40 @@ class FritzSmartHomeApi:
             )
         return float(actual)
 
+    async def async_disable_weekly_timer(self, uid: str):
+        """Disable the weekly timer so an empty plan can use manual reduced mode."""
+        await self._request(
+            "PUT",
+            f"/api/v0/smarthome/configuration/units/{uid}",
+            body={"timer": {"timerMode": "disabled"}},
+        )
+
+    async def async_set_target_temperature(self, uid: str, celsius: float):
+        """Set the current thermostat target temperature in manual mode."""
+        value = float(celsius)
+        if not 8 <= value <= 28 or round(value * 2) != value * 2:
+            raise ValueError(
+                "Solltemperaturen müssen zwischen 8 und 28 °C in 0,5-°C-Schritten liegen."
+            )
+        body = {
+            "interfaces": {
+                "thermostatInterface": {
+                    "setPointTemperature": {"mode": "temperature", "celsius": value}
+                }
+            }
+        }
+        await self._request(
+            "PUT",
+            f"/api/v0/smarthome/overview/units/{uid}",
+            body=body,
+        )
+        return value
+
     async def async_set_weekly_timer(self, uid: str, entries: list[dict]):
         """Write AVM thermostat weekly timer using comfort/reduced presets."""
         if not entries:
-            raise ValueError("Der Wochenplan darf nicht leer sein.")
+            await self.async_disable_weekly_timer(uid)
+            return []
         cleaned, seen = [], set()
         for item in entries:
             minute = int(item["time"])
