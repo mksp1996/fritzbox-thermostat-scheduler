@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.10.9`
+**Version:** `0.11.0`
 
 ## Funktionen
 
@@ -12,6 +12,9 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 - Heizplan je Wochentag als Text-Entität mit Komfort-Zeitfenstern
 - Komfort- und Absenktemperatur als beschreibbare Number-Entitäten
 - Wochenplan-Service zum Schreiben von Schaltpunkten
+- Wochenplan zwischen Thermostaten übernehmen und als JSON sichern oder wiederherstellen
+- Rückgängig-/Wiederholen-Funktion für Änderungen im Wochenplan
+- Schreibvorgänge werden nach dem Übertragen durch erneutes Auslesen verifiziert
 - Grafische Lovelace-Karte mit Wochenübersicht und Zeit-Editor
 - Lokales regelmäßiges Einlesen der Thermostatdaten
 
@@ -44,7 +47,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.9
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.11.0
       type: module
 ```
 
@@ -74,6 +77,15 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 ## Symbol
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
+
+## Version 0.11.0
+
+- Rückgängig und Wiederholen für Änderungen am Wochenplan
+- Vollständigen Wochenplan eines anderen erkannten FRITZ!Box-Thermostats in den aktuellen Entwurf übernehmen
+- Wochenplan als JSON-Backup exportieren und aus einer passenden Backup-Datei wiederherstellen
+- Übertragung wird erst als erfolgreich bestätigt, wenn der neu ausgelesene FRITZ!Box-Wochenplan mit den gesendeten Schaltpunkten übereinstimmt
+- Automatisierte JavaScript-Tests für Zeitplan-Konvertierung, Zusammenführen, Absenkung, Validierung und Undo/Redo
+- GitHub Actions führt die neuen Zeitplan-Tests zusätzlich zu den Syntaxprüfungen aus
 
 ## Version 0.10.9
 
