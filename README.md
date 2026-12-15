@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Paketversion:** `0.9.9`
+**Version:** `0.10.0`
 
 ## Funktionen
 
@@ -12,6 +12,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 - Heizplan je Wochentag als Text-Entität mit Komfort-Zeitfenstern
 - Komfort- und Absenktemperatur als beschreibbare Number-Entitäten
 - Wochenplan-Service zum Schreiben von Schaltpunkten
+- Grafische Lovelace-Karte mit Wochenübersicht und Zeit-Editor
 - Lokales regelmäßiges Einlesen der Thermostatdaten
 
 ## Installation über HACS
@@ -23,6 +24,26 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 5. In HACS nach **FRITZ!Box Thermostat Scheduler** suchen und installieren.
 6. Home Assistant neu starten.
 7. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach der Integration suchen.
+
+## Grafische Wochenzeitplan-Karte
+
+Die Lovelace-Karte ist direkt in der Integration enthalten. Bei normalen, speicherbasierten Dashboards wird die Kartenressource nach dem Home-Assistant-Neustart automatisch registriert.
+
+Anschließend im Dashboard eine Karte hinzufügen und **FRITZ!Box Wochenzeitplan** auswählen. Als Entität den Heizplan-Sensor des gewünschten Thermostats auswählen.
+
+Beispiel für YAML-Dashboards:
+
+```yaml
+type: custom:fritzbox-thermostat-schedule-card
+entity: sensor.dein_thermostat_heizplan
+```
+
+Bei YAML-Dashboards muss zusätzlich diese Ressource unter **Einstellungen → Dashboards → Ressourcen** eingetragen werden:
+
+- URL: `/fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.10.0`
+- Typ: `JavaScript-Modul`
+
+Die Karte zeigt Komfortzeiten für Montag bis Sonntag und kann diese bearbeiten. Zeiten werden im 15-Minuten-Raster eingegeben. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
 
 ## Manuelle Installation
 
@@ -37,11 +58,6 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 - `number.…_comfort_temperature` – Komforttemperatur
 - `number.…_reduced_temperature` – Absenktemperatur
 
-Der in dieser Version enthaltene Schreibweg und die Rückleseprüfung müssen vor einer
-öffentlichen Freigabe mit dem konkreten FRITZ!Box-Modell und FRITZ!OS getestet werden.
-Die Integration wurde hier paketiert und syntaktisch geprüft; ein Live-Test gegen eine
-FRITZ!Box war nicht möglich.
-
 ## Hinweise
 
 - Es wird ein FRITZ!Box-Benutzer mit Smart-Home-Berechtigung benötigt.
@@ -50,12 +66,19 @@ FRITZ!Box war nicht möglich.
 - Fehler und Verbesserungsvorschläge bitte über
   [GitHub Issues](https://github.com/mksp1996/fritzbox-thermostat-scheduler/issues) melden.
 
+## Symbol
+
+Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
+
+## Version 0.10.0
+
+- Neue grafische Lovelace-Karte für den Wochenzeitplan
+- Automatische Ressourcenregistrierung bei speicherbasierten Dashboards
+- Editor mit 15-Minuten-Raster, Zeiträumen hinzufügen/löschen und Eingabeprüfung
+- Wochenplan wird mit einem einzigen Dienstaufruf gespeichert
+- Wochenplan-Dienst akzeptiert nun auch explizite Presets `comfort` und `reduced`
+
 ## Lizenz
 
 Noch nicht festgelegt. Vor einer öffentlichen Veröffentlichung bitte eine passende
 Open-Source-Lizenz auswählen und eine `LICENSE`-Datei ergänzen.
-
-
-## Symbol
-
-Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
