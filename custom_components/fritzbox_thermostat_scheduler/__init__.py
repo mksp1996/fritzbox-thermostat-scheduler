@@ -6,12 +6,13 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import CoreState, EVENT_HOMEASSISTANT_STARTED, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import FritzSmartHomeApi
 from .const import DOMAIN, CONF_HOST, CONF_USERNAME, CONF_PASSWORD, SCAN_INTERVAL
+from .frontend import async_register_frontend
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.TEXT, Platform.NUMBER]
@@ -84,6 +85,20 @@ def _unit_data(raw, detail=None, config=None):
     }
 
 
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the bundled Lovelace card once Home Assistant has started."""
+    async def register_frontend(_event=None):
+        try:
+            await async_register_frontend(hass)
+        except Exception:
+            _LOGGER.exception("Could not register the FRITZ!Box dashboard card")
+
+    if hass.state == CoreState.running:
+        hass.async_create_task(register_frontend())
+    else:
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, register_frontend)
+    return True
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     api = FritzSmartHomeApi(
         entry.data[CONF_HOST], entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD]
@@ -129,16 +144,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         reduced = unit.get("reduced_temperature")
         avm_entries = []
         for item in entries:
-            temperature = float(item["temperature"])
-            if comfort is not None and abs(temperature - comfort) < 0.26:
-                preset = "comfort"
-            elif reduced is not None and abs(temperature - reduced) < 0.26:
-                preset = "reduced"
-            else:
-                raise HomeAssistantError(
-                    f"{temperature:g} °C ist weder Komfort ({comfort}) noch Absenkung "
-                    f"({reduced}) °C. Bitte die Temperaturen am DECT 302 prüfen."
-                )
+            preset = str(item.get("temperaturePreset", "")).lower()
+            if preset not in ("comfort", "reduced"):
+                if "temperature" not in item:
+                    raise HomeAssistantError(
+                        "Jeder Schaltpunkt benötigt temperaturePreset ('comfort'/'reduced') "
+                        "oder eine passende temperature."
+                    )
+                temperature = float(item["temperature"])
+                if comfort is not None and abs(temperature - comfort) < 0.26:
+                    preset = "comfort"
+                elif reduced is not None and abs(temperature - reduced) < 0.26:
+                    preset = "reduced"
+                else:
+                    raise HomeAssistantError(
+                        f"{temperature:g} °C ist weder Komfort ({comfort}) noch Absenkung "
+                        f"({reduced}) °C. Bitte die Temperaturen am DECT 302 prüfen."
+                    )
             avm_entries.append({"time": int(item["time"]), "temperaturePreset": preset})
         await api.async_set_weekly_timer(uid, avm_entries)
         await coordinator.async_request_refresh()
@@ -162,7 +184,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             vol.Required("entries"): vol.All(
                 [vol.Schema({
                     vol.Required("time"): vol.Coerce(int),
-                    vol.Required("temperature"): vol.Coerce(float),
+                    vol.Optional("temperature"): vol.Coerce(float),
+                    vol.Optional("temperaturePreset"): vol.In(["comfort", "reduced"]),
                 })], vol.Length(min=1)
             ),
         }),
