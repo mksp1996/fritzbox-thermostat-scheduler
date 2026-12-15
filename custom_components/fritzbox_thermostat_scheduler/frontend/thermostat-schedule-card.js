@@ -261,14 +261,15 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       "@media(max-width:500px){ha-card{padding:13px}.chart-row,.hours{grid-template-columns:68px 1fr}.edit-day{grid-template-columns:76px minmax(0,1fr)}input{width:92px}.legend{margin-left:76px}}"
     ].join("");
 
+    var drawControls = "";
     var editor = "";
     if (this._editing) {
-      editor = '<div class="draw-tools"><span class="draw-label">Zeitraum einzeichnen:</span>' +
+      drawControls = '<div class="draw-tools"><span class="draw-label">Einzeichnen:</span>' +
         '<button class="preset-button' + (this._drawPreset === "comfort" ? ' selected' : '') +
         '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
         '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
-        '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>' +
-        '<div class="editor-note">Auf einer Tageszeile ziehen, um einen Zeitraum einzuzeichnen. Vorhandene Balken lassen sich verschieben oder an den Kanten ändern. 15-Minuten-Raster.</div>' +
+        '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>';
+      editor = '<div class="editor-note">Auf einer Tageszeile ziehen, um einen Zeitraum einzuzeichnen. Vorhandene Balken lassen sich verschieben oder an den Kanten ändern. 15-Minuten-Raster.</div>' +
         '<div class="editor">' + this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
@@ -280,7 +281,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       '<ha-card><div class="head"><div><h3>' + this._escape(name) + '</h3><div class="subtitle">Wochenzeitplan · 7 Tage</div></div>' +
       '<ha-icon icon="mdi:calendar-clock"></ha-icon></div><div class="temps"><div class="temp">Komfort<strong>' +
       this._escape(formatTemp(comfort)) + '</strong></div><div class="temp">Absenkung<strong>' +
-      this._escape(formatTemp(reduced)) + "</strong></div></div>" + this._renderChart(source) + editor +
+      this._escape(formatTemp(reduced)) + "</strong></div></div>" + drawControls + this._renderChart(source) + editor +
       (this._error ? '<div class="error" role="alert">' + this._escape(this._error) + "</div>" : "") +
       (this._message ? '<div class="notice" role="status">' + this._escape(this._message) + "</div>" : "") + "</ha-card>";
 
@@ -305,12 +306,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     return Math.max(0, Math.min(DAY_MINUTES, Math.round((fraction * DAY_MINUTES) / 15) * 15));
   }
 
-  _beginDraw(event) {
+  _beginDraw(event, trackOverride) {
     if (!this._editing || this._busy || this._drag ||
-        (event.button !== undefined && event.button !== 0) ||
-        event.target.closest(".bar")) return;
+        (event.button !== undefined && event.button !== 0)) return;
 
-    var track = event.currentTarget;
+    var track = trackOverride || event.currentTarget;
     var day = Number(track.dataset.day);
     var startMinute = this._snapMinute(event.clientX, track);
     startMinute = Math.min(startMinute, DAY_MINUTES - 15);
@@ -428,6 +428,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _beginDrag(event) {
     if (!this._editing || this._busy || this._drag || (event.button !== undefined && event.button !== 0)) return;
     var bar = event.currentTarget;
+    var edge = event.target.closest("[data-drag-edge]");
+    if (this._drawPreset === "reduced" && !edge) {
+      this._beginDraw(event, bar.parentElement);
+      return;
+    }
     var day = Number(bar.dataset.day);
     var index = Number(bar.dataset.index);
     var period = this._draft && this._draft[day] ? this._draft[day][index] : null;
@@ -439,7 +444,6 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       .reduce(function (value, item) { return Math.max(value, item.end); }, 0);
     var nextStart = others.filter(function (item) { return item.start >= period.end; })
       .reduce(function (value, item) { return Math.min(value, item.start); }, DAY_MINUTES);
-    var edge = event.target.closest("[data-drag-edge]");
     var mode = edge ? edge.dataset.dragEdge : "move";
     var drag = {
       bar: bar, day: day, index: index, period: period, mode: mode,
