@@ -283,7 +283,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
         '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
         '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>';
-      editor = '<div class="editor-note">Auf einer freien Tageszeile ziehen, um einen Zeitraum einzuzeichnen. Vorhandene Komfortbalken lassen sich horizontal zeitlich verschieben; durch vertikales Ziehen wird der bearbeitete Zeitraum zusätzlich auf alle überstrichenen Wochentage übertragen. Die Kanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
+      editor = '<div class="editor-note">Im Wochenplan diagonal über Uhrzeiten und Wochentage ziehen: Der gleiche Zeitbereich wird auf alle berührten Tage angewendet. Oben Komfort oder Absenkung auswählen. Die Balkenkanten ändern Start und Ende. 15-Minuten-Raster.</div>' +
         '<div class="editor">' + this._renderEditor() + '</div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
         (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
@@ -428,19 +428,18 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var day = Number(track.dataset.day);
     var startMinute = this._snapMinute(event.clientX, track);
     startMinute = Math.min(startMinute, DAY_MINUTES - 15);
-    var preview = document.createElement("div");
-    preview.className = "draw-preview " + this._drawPreset;
-    track.appendChild(preview);
 
     var drag = {
       kind: "draw",
       track: track,
       day: day,
+      startDay: day,
+      currentDay: day,
       preset: this._drawPreset,
       pointerId: event.pointerId,
       startMinute: startMinute,
       currentMinute: startMinute,
-      preview: preview
+      previews: []
     };
     this._drag = drag;
     this._attachPointerTracking(
@@ -454,16 +453,40 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   }
 
   _updateDrawPreview(drag) {
+    (drag.previews || []).forEach(function (preview) { preview.remove(); });
+    drag.previews = [];
+
     var start = Math.min(drag.startMinute, drag.currentMinute);
     var end = Math.max(drag.startMinute, drag.currentMinute);
-    drag.preview.style.left = (start / DAY_MINUTES * 100) + "%";
-    drag.preview.style.width = (Math.max(15, end - start) / DAY_MINUTES * 100) + "%";
+    var lowDay = Math.min(drag.startDay, drag.currentDay);
+    var highDay = Math.max(drag.startDay, drag.currentDay);
+    var width = Math.max(15, end - start);
+    var leftPercent = (start / DAY_MINUTES) * 100;
+    var widthPercent = (width / DAY_MINUTES) * 100;
+
+    for (var day = lowDay; day <= highDay; day += 1) {
+      var track = this.shadowRoot.querySelector('.track[data-day="' + day + '"]');
+      if (!track) continue;
+      var preview = document.createElement("div");
+      preview.className = "draw-preview " + drag.preset;
+      preview.style.left = leftPercent + "%";
+      preview.style.width = widthPercent + "%";
+      track.appendChild(preview);
+      drag.previews.push(preview);
+    }
+
+    var rows = Array.from(this.shadowRoot.querySelectorAll(".chart-row[data-day-row]"));
+    rows.forEach(function (row) {
+      var day = Number(row.dataset.dayRow);
+      row.classList.toggle("copy-target", day >= lowDay && day <= highDay);
+    });
   }
 
   _moveDraw(event) {
     var drag = this._drag;
     if (!drag || drag.kind !== "draw" || event.pointerId !== drag.pointerId) return;
     drag.currentMinute = this._snapMinute(event.clientX, drag.track);
+    drag.currentDay = this._dayAtClientY(event.clientY, drag.startDay);
     this._updateDrawPreview(drag);
     event.preventDefault();
   }
@@ -500,27 +523,45 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (!drag || drag.kind !== "draw") return;
 
     this._detachPointerTracking(drag);
-    drag.preview.remove();
+    (drag.previews || []).forEach(function (preview) { preview.remove(); });
+    this.shadowRoot.querySelectorAll(".chart-row.copy-target").forEach(function (row) {
+      row.classList.remove("copy-target");
+    });
     this._drag = null;
 
     if (!cancelled) {
       var start = Math.min(drag.startMinute, drag.currentMinute);
       var end = Math.max(drag.startMinute, drag.currentMinute);
+      var lowDay = Math.min(drag.startDay, drag.currentDay);
+      var highDay = Math.max(drag.startDay, drag.currentDay);
+
       if (end - start < 15) {
         this._error = "Bitte mindestens 15 Minuten weit ziehen.";
       } else {
-        var oldPeriods = this._draft[drag.day];
-        var updated = drag.preset === "comfort"
-          ? this._mergeComfortPeriods(oldPeriods.concat([{ start: start, end: end }]))
-          : this._subtractReducedPeriod(oldPeriods, start, end);
-        if (updated.length > 8) {
-          this._error = DAY_NAMES[drag.day] + ": maximal 8 Komfortzeiträume.";
+        var updates = [];
+        var invalidDay = -1;
+        for (var day = lowDay; day <= highDay; day += 1) {
+          var updated = drag.preset === "comfort"
+            ? this._mergeComfortPeriods(this._draft[day].concat([{ start: start, end: end }]))
+            : this._subtractReducedPeriod(this._draft[day], start, end);
+          if (updated.length > 8) {
+            invalidDay = day;
+            break;
+          }
+          updates.push({ day: day, periods: updated });
+        }
+
+        if (invalidDay !== -1) {
+          this._error = DAY_NAMES[invalidDay] + ": maximal 8 Komfortzeiträume.";
+          this._message = "";
         } else {
-          this._draft[drag.day] = updated;
+          updates.forEach((update) => { this._draft[update.day] = update.periods; });
           this._error = "";
-          this._message = drag.preset === "comfort"
-            ? "Komfortzeit eingezeichnet."
-            : "Absenkzeit eingezeichnet.";
+          var rangeLabel = lowDay === highDay
+            ? DAY_NAMES[lowDay]
+            : DAY_NAMES[lowDay] + " bis " + DAY_NAMES[highDay];
+          this._message = (drag.preset === "comfort" ? "Komfortzeit" : "Absenkzeit") +
+            " für " + rangeLabel + " eingezeichnet.";
         }
       }
     }
@@ -531,6 +572,10 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (!this._editing || this._busy || this._drag || (event.button !== undefined && event.button !== 0)) return;
     var bar = event.currentTarget;
     var edge = event.target.closest("[data-drag-edge]");
+    if (!edge) {
+      this._beginDraw(event, bar.parentElement);
+      return;
+    }
     var day = Number(bar.dataset.day);
     var index = Number(bar.dataset.index);
     var period = this._draft && this._draft[day] ? this._draft[day][index] : null;
