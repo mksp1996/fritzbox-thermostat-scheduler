@@ -48,7 +48,7 @@ lovelace:
       type: module
 ```
 
-Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Komfort- und Absenktemperatur können direkt in der Karte geändert und gespeichert werden. Im Bearbeitungsmodus kann oben zwischen **Komfort** und **Absenkung** gewählt werden. Durch Ziehen auf einer Tageszeile lassen sich neue Zeiträume im 15-Minuten-Raster einzeichnen: Komfort wird hinzugefügt, Absenkung nimmt den markierten Abschnitt aus bestehenden Komfortzeiten heraus. Vorhandene Komfortbalken können verschoben oder an den Kanten verlängert und verkürzt werden. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
+Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Komfort- und Absenktemperatur können direkt in der Karte geändert und gespeichert werden. Im Bearbeitungsmodus kann oben zwischen **Komfort** und **Absenkung** gewählt werden. Durch Ziehen auf einer Tageszeile lassen sich neue Zeiträume im 15-Minuten-Raster einzeichnen: Komfort wird hinzugefügt, Absenkung nimmt den markierten Abschnitt aus bestehenden Komfortzeiten heraus. Vorhandene Komfortbalken können verschoben oder an den Kanten verlängert und verkürzt werden. Zum Kopieren eines ganzen Tagesplans den Ziehgriff neben dem Wochentag nach unten oder oben auf einen anderen Tag ziehen; alle dazwischenliegenden Tage übernehmen den gleichen Zeitplan. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
 
 ## Manuelle Installation
 
