@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.13.0`
+**Version:** `0.13.1`
 
 ## Funktionen
 
@@ -16,6 +16,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 - Rückgängig-/Wiederholen-Funktion für Änderungen im Wochenplan
 - Vorhandene FRITZ!Box-Thermostat-Zeitplanvorlagen direkt in der Lovelace-Karte auswählen, bearbeiten und zurückspeichern
 - Für jede erkannte FRITZ!Box-Thermostat-Zeitplanvorlage wird eine eigene Home-Assistant-Sensor-Entität mit Vorlagenname und Zeitplan-Attributen erstellt
+- Für jeden Wochentag jeder Vorlage wird eine eigene beschreibbare Text-Entität mit den Komfortzeiträumen erstellt; Änderungen werden direkt in der FRITZ!Box-Vorlage gespeichert
 - Schreibvorgänge werden nach dem Übertragen durch erneutes Auslesen verifiziert
 - Eine leere Woche deaktiviert den Wochen-Timer und setzt die aktuelle Solltemperatur auf die konfigurierte Absenktemperatur
 - Grafische Lovelace-Karte mit Wochenübersicht und Zeit-Editor
@@ -50,11 +51,13 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.13.0
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.13.1
       type: module
 ```
 
 Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Am Desktop erfolgt die Bearbeitung grafisch durch Ziehen im Wochenplan. Auf Smartphones wird beim Bearbeiten stattdessen eine kompakte Eingabeansicht mit Von-/Bis-Uhrzeiten pro Wochentag angezeigt. Komfort- und Absenktemperatur können direkt in der Karte geändert und gespeichert werden. Im Bearbeitungsmodus kann oberhalb des Wochenplans zwischen **Komfort** und **Absenkung** gewählt werden. Anschließend lässt sich im Wochenplan mit gedrückter Maustaste oder per Finger ein rechteckiger Zeitraum über Uhrzeiten und Wochentage aufziehen. Der markierte Uhrzeitbereich wird auf alle berührten Tageszeilen angewendet. Komfort fügt die Zeit hinzu, Absenkung nimmt sie aus bestehenden Komfortzeiten heraus. Die Auswahl funktioniert auch über bereits eingefärbte Bereiche. Start und Ende lassen sich weiterhin über die Balkenkanten verändern. Überschneidende Komfortzeiträume werden zusammengeführt; maximal acht Komfortzeiträume pro Tag sind möglich. Zum Kopieren eines ganzen Tagesplans die Tagesbeschriftung greifen und nach unten oder oben auf einen anderen Tag ziehen; alle dazwischenliegenden Tage übernehmen den gleichen Zeitplan. Über den Vorlagenbereich lassen sich passende, in der FRITZ!Box gespeicherte Thermostat-Zeitplanvorlagen öffnen, inklusive Vorlagenname und Wochenschaltpunkten bearbeiten und zurück in die FRITZ!Box schreiben. Das Bearbeiten einer Vorlage ändert nicht automatisch den aktiven Wochenplan des Thermostats; die Vorlage muss anschließend bei Bedarf in der FRITZ!Box angewendet werden. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
+
+Die Zeitplanvorlagen erscheinen als eigenes Home-Assistant-Gerät. Neben dem Vorlagensensor werden dort sieben Text-Entitäten `Heizzeiten Montag` bis `Heizzeiten Sonntag` angelegt. Eine Entität kann beispielsweise den Wert `06:00-08:00, 17:00-22:00` enthalten. Durch Ändern dieses Textwerts wird der betreffende Tag direkt in der FRITZ!Box-Vorlage gespeichert; die anderen Tage bleiben bestehen.
 
 ## Manuelle Installation
 
@@ -81,8 +84,12 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.13.0
+## Version 0.13.1
 
+- Für jede FRITZ!Box-Zeitplanvorlage werden sieben beschreibbare Text-Entitäten angelegt: Heizzeiten Montag bis Sonntag
+- Die Text-Entitäten zeigen Komfortzeiträume als `HH:MM-HH:MM`, mehrere Zeiträume werden durch Kommas getrennt
+- Änderungen an einem einzelnen Tag aktualisieren den Wochen-Timer der Vorlage direkt in der FRITZ!Box; die übrigen Wochentage bleiben erhalten
+- Bei Vorlagen mit mehreren zugeordneten Thermostaten werden die sieben Tages-Entitäten nur einmal angelegt
 - Neue Sensor-Entität für jede erkannte FRITZ!Box-Thermostat-Zeitplanvorlage
 - Der Vorlagensensor stellt Vorlagen-ID, Timer-Modus, Schaltpunkte, Anzahl der Schaltpunkte und zugeordnete Thermostate als Attribute bereit
 - Wird dieselbe Vorlage mehreren Thermostaten zugeordnet, entsteht nur ein gemeinsamer Sensor
