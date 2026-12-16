@@ -395,7 +395,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 (int(point["time"]), str(point["temperaturePreset"]))
                 for point in entries
             )
-            actual_mode = str(saved_timer.get("timerMode") or "").lower()
+            actual_mode = str(
+                saved_timer.get("timerMode")
+                or ("weekly" if saved_timer.get("weekly") else "disabled")
+            ).lower()
             expected_mode = "weekly" if entries else "disabled"
             if (
                 saved.get("name") != name
