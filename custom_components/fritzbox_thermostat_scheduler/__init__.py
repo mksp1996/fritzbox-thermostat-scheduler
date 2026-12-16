@@ -140,9 +140,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 apply_types_normalized = {
                     str(value).strip().lower() for value in summary_apply_types
                 }
-                has_thermostat_timetable = bool(
-                    apply_types_normalized
-                    & {"thermostattimetable", "thermostattimetable"}
+                has_thermostat_timetable = (
+                    "thermostattimetable" in apply_types_normalized
                 )
                 if (
                     summary_member_type != "thermostat"
