@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.12.0`
+**Version:** `0.12.1`
 
 ## Funktionen
 
@@ -49,7 +49,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.12.0
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.12.1
       type: module
 ```
 
@@ -80,8 +80,10 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.12.0
+## Version 0.12.1
 
+- Fehler behoben, durch den FRITZ!Box-Zeitplanvorlagen nicht angezeigt wurden: Vorlagen werden jetzt über den separaten Endpunkt `/api/v0/smarthome/overview/templates` ausgelesen
+- Zugehörige Thermostat-Vorlagen werden anhand ihrer `memberUnitUids` den jeweiligen Geräten zugeordnet
 - Vorhandene FRITZ!Box-Thermostat-Zeitplanvorlagen passend zum ausgewählten Thermostat auflisten
 - Vorlagenname und wöchentliche Komfort-/Absenk-Schaltpunkte direkt im Zeitplan-Editor bearbeiten
 - Änderungen über die FRITZ!Box Smart-Home-REST-API in der ausgewählten Vorlage speichern und durch erneutes Auslesen verifizieren
