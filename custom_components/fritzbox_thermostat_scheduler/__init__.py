@@ -116,6 +116,78 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             overview = await api.async_overview()
             result = {}
+            template_map = {}
+            # Templates are returned as summaries in the overview. Fetch the
+            # configuration only for thermostat templates containing a timer.
+            for template_summary in overview.get("templates", []):
+                template_uid = str(
+                    template_summary.get("UID") or template_summary.get("uid") or ""
+                )
+                if not template_uid:
+                    continue
+                summary_template = template_summary.get("template") or {}
+                summary_timer = summary_template.get("timer") or {}
+                summary_member_type = str(
+                    summary_template.get("memberType") or ""
+                ).lower()
+                summary_apply_types = template_summary.get("applyType") or []
+                if (
+                    summary_member_type != "thermostat"
+                    and "thermostatTimetable" not in summary_apply_types
+                ):
+                    continue
+                try:
+                    template_config = await api.async_get_template_config(template_uid)
+                except Exception as template_err:
+                    _LOGGER.debug(
+                        "FRITZ!Box template %s could not be read: %s",
+                        template_uid,
+                        template_err,
+                    )
+                    continue
+
+                template_data = template_config.get("template") or {}
+                timer = template_data.get("timer") or summary_timer
+                member_type = str(
+                    template_data.get("memberType") or summary_member_type
+                ).lower()
+                if (
+                    member_type != "thermostat"
+                    or not isinstance(timer, dict)
+                    or template_data.get("isAutoCreated", False)
+                ):
+                    continue
+                weekly = timer.get("weekly") or []
+                schedule = []
+                valid_schedule = True
+                for point in weekly:
+                    if not isinstance(point, dict) or "time" not in point:
+                        valid_schedule = False
+                        break
+                    preset = str(point.get("temperaturePreset") or "").lower()
+                    if preset not in ("comfort", "reduced"):
+                        valid_schedule = False
+                        break
+                    schedule.append({
+                        "time": int(point["time"]),
+                        "preset": preset,
+                    })
+                if not valid_schedule:
+                    _LOGGER.debug(
+                        "Skipping thermostat template %s: unsupported weekly timer format",
+                        template_uid,
+                    )
+                    continue
+
+                member_uids = template_data.get("memberUnitUids") or []
+                for member_uid in member_uids:
+                    template_map.setdefault(str(member_uid), []).append({
+                        "uid": template_uid,
+                        "name": str(template_config.get("name") or template_summary.get("name") or template_uid),
+                        "timer_mode": str(timer.get("timerMode") or "weekly").lower(),
+                        "weekly_schedule": sorted(schedule, key=lambda item: item["time"]),
+                    })
+
             for raw in overview.get("units", []):
                 interfaces = raw.get("interfaces") or {}
                 unit_type = str(raw.get("unitType") or "").lower()
@@ -129,6 +201,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 detail = await api.async_get_unit_overview(uid)
                 config = await api.async_get_unit_config(uid)
                 unit = _unit_data(raw, detail, config)
+                unit["weekly_templates"] = template_map.get(uid, [])
                 result[uid] = unit
             return result
         except Exception as err:
@@ -243,6 +316,117 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_register(
         DOMAIN, "refresh_schedule", refresh_schedule,
         schema=vol.Schema({vol.Optional("unit_uid"): str}),
+    )
+
+    async def save_weekly_template(call: ServiceCall):
+        unit_uid = call.data["unit_uid"]
+        template_uid = call.data["template_uid"]
+        unit = coordinator.data.get(unit_uid)
+        if not unit:
+            raise HomeAssistantError(f"Thermostat {unit_uid} wurde nicht gefunden.")
+        try:
+            current = await api.async_get_template_config(template_uid)
+            template_data = current.get("template") or {}
+            member_uids = [str(value) for value in template_data.get("memberUnitUids", [])]
+            if str(unit_uid) not in member_uids:
+                raise HomeAssistantError(
+                    "Die ausgewählte Vorlage gehört nicht zu diesem Thermostat."
+                )
+            if str(template_data.get("memberType") or "").lower() != "thermostat":
+                raise HomeAssistantError("Die ausgewählte Vorlage ist keine Thermostat-Vorlage.")
+            if template_data.get("isAutoCreated", False):
+                raise HomeAssistantError("Automatisch erzeugte FRITZ!Box-Vorlagen können nicht bearbeitet werden.")
+
+            name = call.data["name"].strip()
+            if not name or len(name.encode("utf-8")) > 79:
+                raise HomeAssistantError("Der Vorlagenname muss 1 bis 79 UTF-8-Bytes lang sein.")
+
+            entries = []
+            seen = set()
+            for item in call.data["entries"]:
+                minute = int(item["time"])
+                preset = str(item.get("temperaturePreset", "")).lower()
+                if not 0 <= minute <= 10079 or minute % 15:
+                    raise HomeAssistantError(
+                        f"Ungültige Vorlagenzeit {minute}: nur 15-Minuten-Schritte."
+                    )
+                if minute in seen:
+                    raise HomeAssistantError(f"Zeitpunkt {minute} ist doppelt vorhanden.")
+                if preset not in ("comfort", "reduced"):
+                    raise HomeAssistantError("Vorlagen-Schaltpunkte benötigen comfort oder reduced.")
+                seen.add(minute)
+                entries.append({"time": minute, "temperaturePreset": preset})
+            entries.sort(key=lambda item: item["time"])
+            if entries and len(entries) != 1 and len(entries) % 2:
+                raise HomeAssistantError(
+                    "Die Vorlage enthält eine ungerade Anzahl von Schaltpunkten."
+                )
+            if len(entries) == 1 and entries[0]["temperaturePreset"] != "comfort":
+                raise HomeAssistantError(
+                    "Die FRITZ!Box akzeptiert einen einzelnen Schaltpunkt nur mit Komfort."
+                )
+
+            updated_template = dict(template_data)
+            timer = dict(updated_template.get("timer") or {})
+            if entries:
+                timer["timerMode"] = "weekly"
+                timer["weekly"] = entries
+            else:
+                timer["timerMode"] = "disabled"
+                timer.pop("weekly", None)
+            updated_template["timer"] = timer
+
+            payload = {
+                "name": name,
+                "template": updated_template,
+            }
+            if "delayTime" in current:
+                payload["delayTime"] = current["delayTime"]
+            await api.async_update_template(template_uid, payload)
+            saved = await api.async_get_template_config(template_uid)
+            saved_template = saved.get("template") or {}
+            saved_timer = saved_template.get("timer") or {}
+            actual = sorted(
+                (int(point["time"]), str(point.get("temperaturePreset") or "").lower())
+                for point in saved_timer.get("weekly", [])
+                if isinstance(point, dict) and "time" in point
+            )
+            expected = sorted(
+                (int(point["time"]), str(point["temperaturePreset"]))
+                for point in entries
+            )
+            actual_mode = str(saved_timer.get("timerMode") or "").lower()
+            expected_mode = "weekly" if entries else "disabled"
+            if (
+                saved.get("name") != name
+                or actual != expected
+                or actual_mode != expected_mode
+            ):
+                raise HomeAssistantError(
+                    "Die Vorlage wurde geschrieben, stimmt beim erneuten Auslesen aber nicht "
+                    "mit den gespeicherten Werten überein."
+                )
+            await coordinator.async_request_refresh()
+        except HomeAssistantError:
+            raise
+        except Exception as err:
+            raise HomeAssistantError(
+                f"FRITZ!Box-Vorlage konnte nicht gespeichert werden: {err}"
+            ) from err
+
+    hass.services.async_register(
+        DOMAIN, "set_weekly_template", save_weekly_template,
+        schema=vol.Schema({
+            vol.Required("unit_uid"): str,
+            vol.Required("template_uid"): str,
+            vol.Required("name"): str,
+            vol.Required("entries"): [
+                vol.Schema({
+                    vol.Required("time"): vol.Coerce(int),
+                    vol.Required("temperaturePreset"): vol.In(["comfort", "reduced"]),
+                })
+            ],
+        }),
     )
     return True
 
