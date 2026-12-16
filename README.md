@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.12.2`
+**Version:** `0.13.0`
 
 ## Funktionen
 
@@ -15,6 +15,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 - Wochenplan zwischen Thermostaten übernehmen und als JSON sichern oder wiederherstellen
 - Rückgängig-/Wiederholen-Funktion für Änderungen im Wochenplan
 - Vorhandene FRITZ!Box-Thermostat-Zeitplanvorlagen direkt in der Lovelace-Karte auswählen, bearbeiten und zurückspeichern
+- Für jede erkannte FRITZ!Box-Thermostat-Zeitplanvorlage wird eine eigene Home-Assistant-Sensor-Entität mit Vorlagenname und Zeitplan-Attributen erstellt
 - Schreibvorgänge werden nach dem Übertragen durch erneutes Auslesen verifiziert
 - Eine leere Woche deaktiviert den Wochen-Timer und setzt die aktuelle Solltemperatur auf die konfigurierte Absenktemperatur
 - Grafische Lovelace-Karte mit Wochenübersicht und Zeit-Editor
@@ -49,7 +50,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.12.2
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.13.0
       type: module
 ```
 
@@ -80,8 +81,11 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.12.2
+## Version 0.13.0
 
+- Neue Sensor-Entität für jede erkannte FRITZ!Box-Thermostat-Zeitplanvorlage
+- Der Vorlagensensor stellt Vorlagen-ID, Timer-Modus, Schaltpunkte, Anzahl der Schaltpunkte und zugeordnete Thermostate als Attribute bereit
+- Wird dieselbe Vorlage mehreren Thermostaten zugeordnet, entsteht nur ein gemeinsamer Sensor
 - Thermostat-Zeitplanvorlagen werden auch bei abweichender Groß-/Kleinschreibung des FRITZ!Box-Merkmals `thermostatTimeTable` erkannt
 - Zuordnung der Vorlagen zu Thermostaten vergleicht Geräte-IDs jetzt ohne Beachtung der Groß-/Kleinschreibung und mit bereinigten Leerzeichen
 - Zusätzliche Diagnose im Home-Assistant-Log zeigt die Anzahl geladener Thermostatvorlagen
