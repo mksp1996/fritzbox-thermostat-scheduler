@@ -1135,6 +1135,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       this._error = "Der Vorlagenname muss 1 bis 79 UTF-8-Bytes lang sein.";
       return;
     }
+    this._templateNameDraft = templateName;
     try {
       this._validateDraft();
       var entries = this._buildEntries();
