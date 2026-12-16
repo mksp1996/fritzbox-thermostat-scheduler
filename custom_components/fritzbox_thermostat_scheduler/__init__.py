@@ -156,6 +156,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if (
                     member_type != "thermostat"
                     or not isinstance(timer, dict)
+                    or ("weekly" not in timer and "timerMode" not in timer)
                     or template_data.get("isAutoCreated", False)
                 ):
                     continue
