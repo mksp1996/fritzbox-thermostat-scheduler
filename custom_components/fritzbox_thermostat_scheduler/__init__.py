@@ -205,6 +205,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                             or ("weekly" if timer.get("weekly") else "disabled")
                         ).lower(),
                         "weekly_schedule": sorted(schedule, key=lambda item: item["time"]),
+                        "member_unit_uids": [
+                            str(value) for value in member_uids
+                        ],
                     })
 
             for raw in overview.get("units", []):
