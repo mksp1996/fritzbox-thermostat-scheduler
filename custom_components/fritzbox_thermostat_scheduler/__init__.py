@@ -149,7 +149,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 template_data = template_config.get("template") or {}
                 timer = template_data.get("timer") or summary_timer
                 member_type = str(
-                    template_data.get("memberType") or summary_member_type
+                    template_data.get("memberType")
+                    or summary_member_type
+                    or ("thermostat" if "thermostatTimetable" in summary_apply_types else "")
                 ).lower()
                 if (
                     member_type != "thermostat"
@@ -184,7 +186,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     template_map.setdefault(str(member_uid), []).append({
                         "uid": template_uid,
                         "name": str(template_config.get("name") or template_summary.get("name") or template_uid),
-                        "timer_mode": str(timer.get("timerMode") or "weekly").lower(),
+                        "timer_mode": str(
+                            timer.get("timerMode")
+                            or ("weekly" if timer.get("weekly") else "disabled")
+                        ).lower(),
                         "weekly_schedule": sorted(schedule, key=lambda item: item["time"]),
                     })
 
