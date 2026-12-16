@@ -175,11 +175,214 @@ def _build_week_entries(unit: dict, changed_day: int, new_periods: list[tuple[in
 async def async_setup_entry(hass, entry, async_add_entities):
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator = data["coordinator"]
-    async_add_entities(
-        ComfortPeriodsText(coordinator, uid, day, index, data["api"])
+    api = data["api"]
+
+    entities = [
+        ComfortPeriodsText(coordinator, uid, day, index, api)
         for uid in coordinator.data
         for index, day in enumerate(DAYS)
+    ]
+
+    # A template may be assigned to more than one thermostat. Expose one set
+    # of seven weekday text entities per unique FRITZ!Box template.
+    template_uids = {
+        str(template.get("uid"))
+        for unit in coordinator.data.values()
+        for template in unit.get("weekly_templates", [])
+        if template.get("uid")
+    }
+    entities.extend(
+        TemplateComfortPeriodsText(coordinator, template_uid, day, index, api)
+        for template_uid in sorted(template_uids)
+        for index, day in enumerate(DAYS)
     )
+    async_add_entities(entities)
+
+
+async def _async_save_template_weekly_entries(
+    api, template_uid: str, entries: list[dict]
+) -> dict:
+    """Write a template timer and verify it by reading the template back."""
+    current = await api.async_get_template_config(template_uid)
+    template_data = current.get("template") or {}
+    member_uids = {
+        str(value).strip().casefold()
+        for value in template_data.get("memberUnitUids", [])
+    }
+    if not member_uids:
+        raise ValueError("Die FRITZ!Box-Vorlage ist keinem Thermostat zugeordnet.")
+    if str(template_data.get("memberType") or "").lower() != "thermostat":
+        raise ValueError("Die ausgewählte FRITZ!Box-Vorlage ist keine Thermostat-Vorlage.")
+    if template_data.get("isAutoCreated", False):
+        raise ValueError("Automatisch erzeugte FRITZ!Box-Vorlagen können nicht bearbeitet werden.")
+
+    cleaned = []
+    seen = set()
+    for item in entries:
+        minute = int(item["time"])
+        preset = str(item.get("temperaturePreset", "")).lower()
+        if not 0 <= minute <= 10079 or minute % 15:
+            raise ValueError(f"Ungültige Vorlagenzeit {minute}: nur 15-Minuten-Schritte.")
+        if minute in seen:
+            raise ValueError(f"Zeitpunkt {minute} ist doppelt vorhanden.")
+        if preset not in ("comfort", "reduced"):
+            raise ValueError("Vorlagen-Schaltpunkte benötigen comfort oder reduced.")
+        seen.add(minute)
+        cleaned.append({"time": minute, "temperaturePreset": preset})
+    cleaned.sort(key=lambda item: item["time"])
+
+    # AVM rejects a single reduced marker. An all-reduced template is stored
+    # as a disabled weekly timer; a single comfort marker remains supported.
+    if len(cleaned) == 1 and cleaned[0]["temperaturePreset"] == "reduced":
+        cleaned = []
+    elif cleaned and len(cleaned) != 1 and len(cleaned) % 2:
+        raise ValueError("Die Vorlage enthält eine ungerade Anzahl von Schaltpunkten.")
+
+    updated_template = dict(template_data)
+    timer = dict(updated_template.get("timer") or {})
+    if cleaned:
+        timer["timerMode"] = "weekly"
+        timer["weekly"] = cleaned
+    else:
+        timer["timerMode"] = "disabled"
+        timer.pop("weekly", None)
+    updated_template["timer"] = timer
+
+    payload = {"name": current.get("name", template_uid), "template": updated_template}
+    if "delayTime" in current:
+        payload["delayTime"] = current["delayTime"]
+    await api.async_update_template(template_uid, payload)
+
+    saved = await api.async_get_template_config(template_uid)
+    saved_template = saved.get("template") or {}
+    saved_timer = saved_template.get("timer") or {}
+    actual = sorted(
+        (int(item["time"]), str(item.get("temperaturePreset") or "").lower())
+        for item in saved_timer.get("weekly", [])
+        if isinstance(item, dict) and "time" in item
+    )
+    expected = sorted(
+        (int(item["time"]), str(item["temperaturePreset"]))
+        for item in cleaned
+    )
+    actual_mode = str(
+        saved_timer.get("timerMode")
+        or ("weekly" if saved_timer.get("weekly") else "disabled")
+    ).lower()
+    expected_mode = "weekly" if cleaned else "disabled"
+    if actual != expected or actual_mode != expected_mode:
+        raise ValueError(
+            "Die FRITZ!Box-Vorlage stimmt nach dem Speichern nicht mit den "
+            "übertragenen Tageszeiten überein."
+        )
+    return {
+        "name": str(saved.get("name") or current.get("name") or template_uid),
+        "timer_mode": actual_mode,
+        "weekly_schedule": [
+            {
+                "time": int(item["time"]),
+                "preset": str(item["temperaturePreset"]),
+            }
+            for item in cleaned
+        ],
+    }
+
+
+class ThermostatTemplateComfortPeriodsText(CoordinatorEntity, TextEntity):
+    """Expose one weekday of a FRITZ!Box template as an editable text entity."""
+
+    _attr_has_entity_name = True
+    _attr_native_min = 0
+    _attr_native_max = 255
+    _attr_mode = "text"
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, coordinator, template_uid, day, index, api):
+        super().__init__(coordinator)
+        self.template_uid = str(template_uid)
+        self.day = day
+        self.index = index
+        self.api = api
+        self._attr_unique_id = (
+            f"template_{self.template_uid}_{day.lower()}_comfort_periods"
+        )
+        self._attr_name = f"Heizzeiten {day}"
+
+    @property
+    def _template(self):
+        for unit in self.coordinator.data.values():
+            for template in unit.get("weekly_templates", []):
+                if str(template.get("uid")) == self.template_uid:
+                    return template
+        return {}
+
+    def _template_as_unit(self):
+        template = self._template
+        return {
+            "weekly_entries": [
+                {
+                    "time": int(item["time"]),
+                    "preset": str(item.get("preset") or item.get("temperaturePreset") or "").lower(),
+                }
+                for item in template.get("weekly_schedule", [])
+            ]
+        }
+
+    @property
+    def native_value(self):
+        if not self._template:
+            return ""
+        return _format_day(self._template_as_unit(), self.index)
+
+    @property
+    def available(self):
+        return bool(self._template) and super().available
+
+    async def async_set_value(self, value: str) -> None:
+        periods = _parse_periods(value, self.index)
+        template = self._template
+        if not template:
+            raise ValueError("FRITZ!Box-Zeitplanvorlage nicht verfügbar.")
+
+        entries = _build_week_entries(
+            self._template_as_unit(), self.index, periods
+        )
+        saved = await _async_save_template_weekly_entries(
+            self.api, self.template_uid, entries
+        )
+
+        updated_data = dict(self.coordinator.data)
+        for unit_uid, unit in self.coordinator.data.items():
+            templates = unit.get("weekly_templates", [])
+            if not any(str(item.get("uid")) == self.template_uid for item in templates):
+                continue
+            updated_unit = dict(unit)
+            updated_templates = []
+            for item in templates:
+                if str(item.get("uid")) == self.template_uid:
+                    updated_templates.append({
+                        **item,
+                        "name": saved["name"],
+                        "timer_mode": saved["timer_mode"],
+                        "weekly_schedule": saved["weekly_schedule"],
+                    })
+                else:
+                    updated_templates.append(item)
+            updated_unit["weekly_templates"] = updated_templates
+            updated_data[unit_uid] = updated_unit
+        self.coordinator.async_set_updated_data(updated_data)
+        await self.coordinator.async_request_refresh()
+
+    @property
+    def device_info(self):
+        template = self._template
+        name = template.get("name", self.template_uid)
+        return DeviceInfo(
+            identifiers={(DOMAIN, f"template_{self.template_uid}")},
+            name=f"FRITZ!Box-Vorlage {name}",
+            manufacturer="AVM",
+            model="Thermostat-Zeitplanvorlage",
+        )
 
 
 class ComfortPeriodsText(CoordinatorEntity, TextEntity):
