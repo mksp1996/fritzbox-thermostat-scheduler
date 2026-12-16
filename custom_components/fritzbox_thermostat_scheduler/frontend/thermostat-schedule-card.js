@@ -18,6 +18,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._drawPreset = "comfort";
     this._undoStack = [];
     this._redoStack = [];
+    this._activeTemplate = null;
   }
 
   setConfig(config) {
@@ -30,7 +31,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     this._hass = hass;
     // Preserve focused temperature fields while HA sends unrelated state updates.
     var focused = this.shadowRoot && this.shadowRoot.activeElement;
-    if (this._drag || (focused && focused.matches && focused.matches("[data-temperature], [data-field]"))) return;
+    if (this._drag || (focused && focused.matches &&
+        focused.matches("[data-temperature], [data-field], [data-template-name]"))) return;
     this._render();
   }
 
@@ -397,6 +399,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var name = this._config.name || attributes.friendly_name || state.state || "Thermostat";
     var comfort = attributes.comfort_temperature;
     var reduced = attributes.reduced_temperature;
+    var weeklyTemplates = Array.isArray(attributes.weekly_templates)
+      ? attributes.weekly_templates.filter(function (item) {
+          return item && item.uid && item.name && Array.isArray(item.weekly_schedule);
+        })
+      : [];
     var self = this;
     function formatTemp(value) {
       return value === undefined || value === null ? "–" : Number(value).toLocaleString("de-DE") + " °C";
@@ -420,7 +427,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       "button:disabled{opacity:.55;cursor:wait}.primary{background:var(--primary-color);color:var(--text-primary-color,white)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color)}",
       ".draw-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}.draw-label{font-size:.8rem;color:var(--secondary-text-color);margin-right:3px}.preset-button{border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);padding:7px 11px;border-radius:8px;font-size:.82rem}.preset-button.selected{border-color:var(--primary-color);box-shadow:inset 0 0 0 1px var(--primary-color);background:var(--primary-color);color:var(--text-primary-color,white)}",
       ".draw-preview{position:absolute;top:3px;bottom:3px;z-index:5;pointer-events:none;border-radius:4px;box-sizing:border-box}.draw-preview.comfort{background:var(--warning-color,#e6a23c);opacity:.85}.draw-preview.reduced{background:var(--secondary-background-color);border:2px dashed var(--primary-color);opacity:.95}",
-      ".schedule-visual{display:block}.manual-editor{display:none}.edit-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.edit-tools .tool-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.edit-tools button,.edit-tools select{min-height:36px;border:1px solid var(--divider-color);border-radius:8px;padding:7px 10px;background:var(--secondary-background-color);color:var(--primary-text-color);font:inherit;font-size:.82rem}.edit-tools button:disabled{opacity:.45}.edit-tools select{max-width:210px}.editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
+      ".schedule-visual{display:block}.manual-editor{display:none}.edit-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.edit-tools .tool-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.edit-tools button,.edit-tools select{min-height:36px;border:1px solid var(--divider-color);border-radius:8px;padding:7px 10px;background:var(--secondary-background-color);color:var(--primary-text-color);font:inherit;font-size:.82rem}.edit-tools button:disabled{opacity:.45}.edit-tools select{max-width:210px}.template-tools{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px;border:1px solid var(--divider-color);border-radius:9px}.template-tools label,.template-editor-heading label{display:flex;flex-direction:column;gap:5px;color:var(--secondary-text-color);font-size:.78rem}.template-tools select{min-height:38px;min-width:220px;max-width:100%;border:1px solid var(--divider-color);border-radius:8px;padding:7px 10px;background:var(--secondary-background-color);color:var(--primary-text-color);font:inherit}.template-tools button{min-height:38px}.template-editor-heading{margin:8px 0 12px;padding:11px;border:1px solid var(--primary-color);border-radius:9px;font-size:.82rem}.template-editor-heading p{margin:0 0 9px;color:var(--secondary-text-color)}.template-editor-heading input{width:min(100%,360px)}.editor{margin-top:18px;border-top:1px solid var(--divider-color);padding-top:14px}.editor-note{color:var(--secondary-text-color);font-size:.8rem;margin-bottom:12px}",
       ".edit-day{display:grid;grid-template-columns:96px minmax(0,1fr);gap:7px 10px;padding:9px 0;border-bottom:1px solid var(--divider-color)}",
       ".edit-day h4{margin:6px 0 0;font-size:.88rem;font-weight:600}.period{grid-column:2;display:flex;align-items:center;gap:7px}",
       "input{width:105px;box-sizing:border-box;padding:7px 6px;border:1px solid var(--divider-color);border-radius:7px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}",
@@ -431,6 +438,18 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       ".sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}",
       "@media(max-width:760px){ha-card{padding:13px}ha-card.editing .schedule-visual{display:none}ha-card.editing .manual-editor{display:block}.edit-day{grid-template-columns:minmax(0,1fr);gap:8px}.edit-day h4{grid-column:1;margin:2px 0 0}.period{grid-column:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}.period label{display:flex;flex-direction:column;gap:4px;min-width:0}.period label .sr-only{position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;border:0;color:var(--secondary-text-color);font-size:.75rem}.period input{width:100%;min-width:0;padding:10px 7px;font-size:1rem}.period .to{display:none}.remove{align-self:end;min-height:40px}.add{grid-column:1;min-height:40px}.empty{grid-column:1}.chart-row,.hours{grid-template-columns:68px 1fr}.legend{margin-left:76px}}"
     ].join("");
+
+    var templateTools = "";
+    if (!this._editing && weeklyTemplates.length) {
+      var templateOptions = weeklyTemplates.map(function (item) {
+        return '<option value="' + self._escape(item.uid) + '">' +
+          self._escape(item.name) + '</option>';
+      }).join("");
+      templateTools = '<div class="template-tools"><label>FRITZ!Box-Zeitplanvorlage' +
+        '<select data-template-select><option value="">Vorlage auswählen …</option>' +
+        templateOptions + '</select></label><button class="secondary" data-action="edit-template"' +
+        '>Vorlage bearbeiten</button></div>';
+    }
 
     var drawControls = "";
     var editor = "";
@@ -449,10 +468,16 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         '</select><button data-action="copy-schedule"' + (sourceOptions ? "" : " disabled") + '>Wochenplan übernehmen</button></div>' +
         '<div class="tool-group"><button data-action="export-backup">Backup exportieren</button>' +
         '<button data-action="import-backup">Backup importieren</button></div></div>';
-      editor = editTools + '<div class="manual-editor"><div class="editor-note">Zeiten direkt eingeben. Auf Smartphones wird diese Eingabeansicht automatisch verwendet.</div>' +
+      var templateEditorHeading = this._activeTemplate
+        ? '<div class="template-editor-heading"><p>Du bearbeitest eine gespeicherte FRITZ!Box-Vorlage. Änderungen werden in der Vorlage gespeichert, nicht direkt im aktiven Thermostat-Zeitplan.</p>' +
+          '<label>Vorlagenname<input data-template-name maxlength="39" value="' +
+          this._escape(this._templateNameDraft || this._activeTemplate.name) + '"></label></div>'
+        : "";
+      editor = templateEditorHeading + editTools + '<div class="manual-editor"><div class="editor-note">Zeiten direkt eingeben. Auf Smartphones wird diese Eingabeansicht automatisch verwendet.</div>' +
         '<div class="editor">' + this._renderEditor() + '</div></div><div class="actions"><button class="secondary" data-action="cancel"' +
         (this._busy ? " disabled" : "") + '>Abbrechen</button><button class="primary" data-action="save"' +
-        (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" : "Änderungen speichern") + "</button></div>";
+        (this._busy ? " disabled" : "") + ">" + (this._busy ? "Speichere …" :
+          (this._activeTemplate ? "Vorlage speichern" : "Änderungen speichern")) + "</button></div>";
     } else {
       editor = '<div class="actions"><button class="primary" data-action="edit">Zeiten bearbeiten</button></div>';
     }
@@ -467,7 +492,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       '<label class="temperature-field">Absenkung °C <input class="temperature-input" type="number" min="8" max="28" step="0.5" data-temperature="reduced" value="' +
       this._escape(reduced === undefined || reduced === null ? "" : Number(reduced).toFixed(1)) + '"></label>' +
       '<button class="temperature-save" data-action="save-temperatures"' + (this._busy ? " disabled" : "") + '>Temperaturen speichern</button></div>' +
-      '<div class="schedule-visual">' + drawControls + this._renderChart(source) + '</div>' + editor +
+      templateTools + '<div class="schedule-visual">' + drawControls + this._renderChart(source) + '</div>' + editor +
       (this._error ? '<div class="error" role="alert">' + this._escape(this._error) + "</div>" : "") +
       (this._message ? '<div class="notice" role="status">' + this._escape(this._message) + "</div>" : "") + "</ha-card>";
 
@@ -1023,6 +1048,36 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       await this._saveTemperatures();
       return;
     }
+    if (action === "edit-template") {
+      var templateSelect = this.shadowRoot.querySelector("[data-template-select]");
+      var templateUid = templateSelect ? templateSelect.value : "";
+      var templateState = this._hass.states[this._config.entity];
+      var templates = templateState && templateState.attributes
+        ? templateState.attributes.weekly_templates || []
+        : [];
+      var selectedTemplate = templates.find(function (item) {
+        return item && String(item.uid) === String(templateUid);
+      });
+      if (!selectedTemplate) {
+        this._error = "Bitte eine FRITZ!Box-Zeitplanvorlage auswählen.";
+        this._render();
+        return;
+      }
+      this._activeTemplate = {
+        uid: String(selectedTemplate.uid),
+        name: String(selectedTemplate.name || ""),
+        timer_mode: String(selectedTemplate.timer_mode || "weekly")
+      };
+      this._templateNameDraft = this._activeTemplate.name;
+      this._draft = this._makeDraft(selectedTemplate.weekly_schedule || []);
+      this._undoStack = [];
+      this._redoStack = [];
+      this._editing = true;
+      this._message = "Vorlage geladen. Änderungen werden erst nach dem Speichern in der FRITZ!Box übernommen.";
+      this._error = "";
+      this._render();
+      return;
+    }
     if (action === "preset-comfort" || action === "preset-reduced") {
       this._drawPreset = action === "preset-comfort" ? "comfort" : "reduced";
       this._render();
@@ -1040,6 +1095,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (action === "cancel") {
       this._editing = false;
       this._draft = null;
+      this._activeTemplate = null;
+      this._templateNameDraft = "";
       this._undoStack = [];
       this._redoStack = [];
       this._render();
@@ -1064,7 +1121,54 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (action === "save") await this._save();
   }
 
+  async _saveTemplate() {
+    var state = this._hass.states[this._config.entity];
+    var unitUid = state && state.attributes ? state.attributes.unit_uid : null;
+    var nameInput = this.shadowRoot.querySelector("[data-template-name]");
+    var templateName = nameInput ? nameInput.value.trim() : String(this._templateNameDraft || "");
+    if (!unitUid || !this._activeTemplate) {
+      this._error = "Thermostat oder FRITZ!Box-Vorlage wurde nicht gefunden.";
+      this._render();
+      return;
+    }
+    if (!templateName || new TextEncoder().encode(templateName).length > 79) {
+      this._error = "Der Vorlagenname muss 1 bis 79 UTF-8-Bytes lang sein.";
+      return;
+    }
+    try {
+      this._validateDraft();
+      var entries = this._buildEntries();
+      this._busy = true;
+      this._error = "";
+      this._message = "";
+      this._render();
+      await this._hass.callService(DOMAIN, "set_weekly_template", {
+        unit_uid: String(unitUid),
+        template_uid: this._activeTemplate.uid,
+        name: templateName,
+        entries: entries
+      });
+      this._busy = false;
+      this._editing = false;
+      this._draft = null;
+      this._activeTemplate = null;
+      this._templateNameDraft = "";
+      this._undoStack = [];
+      this._redoStack = [];
+      this._message = 'FRITZ!Box-Vorlage "' + templateName + '" wurde gespeichert.';
+      this._render();
+    } catch (error) {
+      this._busy = false;
+      this._error = error && error.message ? error.message : String(error);
+      this._render();
+    }
+  }
+
   async _save() {
+    if (this._activeTemplate) {
+      await this._saveTemplate();
+      return;
+    }
     var state = this._hass.states[this._config.entity];
     var unitUid = state && state.attributes ? state.attributes.unit_uid : null;
     if (!unitUid) {
@@ -1084,6 +1188,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       this._busy = false;
       this._editing = false;
       this._draft = null;
+      this._activeTemplate = null;
+      this._templateNameDraft = "";
       this._undoStack = [];
       this._redoStack = [];
       this._message = "Heizplan erfolgreich an die FRITZ!Box übertragen.";
