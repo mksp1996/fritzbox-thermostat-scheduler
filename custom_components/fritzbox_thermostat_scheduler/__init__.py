@@ -137,9 +137,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     summary_template.get("memberType") or ""
                 ).lower()
                 summary_apply_types = template_summary.get("applyType") or []
+                apply_types_normalized = {
+                    str(value).strip().lower() for value in summary_apply_types
+                }
+                has_thermostat_timetable = bool(
+                    apply_types_normalized
+                    & {"thermostattimetable", "thermostattimetable"}
+                )
                 if (
                     summary_member_type != "thermostat"
-                    and "thermostatTimetable" not in summary_apply_types
+                    and not has_thermostat_timetable
                 ):
                     continue
                 try:
@@ -157,7 +164,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 member_type = str(
                     template_data.get("memberType")
                     or summary_member_type
-                    or ("thermostat" if "thermostatTimetable" in summary_apply_types else "")
+                    or ("thermostat" if has_thermostat_timetable else "")
                 ).lower()
                 if (
                     member_type != "thermostat"
@@ -190,7 +197,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
                 member_uids = template_data.get("memberUnitUids") or []
                 for member_uid in member_uids:
-                    template_map.setdefault(str(member_uid), []).append({
+                    member_key = str(member_uid).strip().casefold()
+                    template_map.setdefault(member_key, []).append({
                         "uid": template_uid,
                         "name": str(template_config.get("name") or template_summary.get("name") or template_uid),
                         "timer_mode": str(
@@ -213,8 +221,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 detail = await api.async_get_unit_overview(uid)
                 config = await api.async_get_unit_config(uid)
                 unit = _unit_data(raw, detail, config)
-                unit["weekly_templates"] = template_map.get(uid, [])
+                unit["weekly_templates"] = template_map.get(
+                    uid.strip().casefold(), []
+                )
                 result[uid] = unit
+            _LOGGER.debug(
+                "Loaded %d FRITZ!Box units and %d thermostat templates",
+                len(result),
+                sum(len(unit.get("weekly_templates", [])) for unit in result.values()),
+            )
             return result
         except Exception as err:
             raise UpdateFailed(f"FRITZ!Box-Daten konnten nicht gelesen werden: {err}") from err
