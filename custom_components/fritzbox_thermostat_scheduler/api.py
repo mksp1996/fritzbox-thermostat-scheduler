@@ -102,6 +102,10 @@ class FritzSmartHomeApi:
         return await self._request("GET", f"/api/v0/smarthome/overview/units/{uid}")
 
 
+    async def async_get_templates_overview(self):
+        """List Smart Home templates from the dedicated overview endpoint."""
+        return await self._request("GET", "/api/v0/smarthome/overview/templates")
+
     async def async_get_template_config(self, uid: str):
         """Read a complete Smart Home template configuration."""
         return await self._request(
