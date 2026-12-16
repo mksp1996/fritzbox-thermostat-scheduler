@@ -102,6 +102,20 @@ class FritzSmartHomeApi:
         return await self._request("GET", f"/api/v0/smarthome/overview/units/{uid}")
 
 
+    async def async_get_template_config(self, uid: str):
+        """Read a complete Smart Home template configuration."""
+        return await self._request(
+            "GET", f"/api/v0/smarthome/configuration/templates/{uid}"
+        )
+
+    async def async_update_template(self, uid: str, payload: dict):
+        """Update a Smart Home template configuration."""
+        return await self._request(
+            "PUT",
+            f"/api/v0/smarthome/configuration/templates/{uid}",
+            body=payload,
+        )
+
     async def async_set_thermostat_temperature(self, uid: str, preset: str, celsius: float):
         """Write and verify a persistent thermostat comfort/reduced preset."""
         if preset not in ("comfortTemperature", "reducedTemperature"):
