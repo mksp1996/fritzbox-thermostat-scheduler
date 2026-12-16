@@ -442,4 +442,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, "set_weekly_schedule")
             hass.services.async_remove(DOMAIN, "refresh_schedule")
+            hass.services.async_remove(DOMAIN, "set_weekly_template")
     return ok
