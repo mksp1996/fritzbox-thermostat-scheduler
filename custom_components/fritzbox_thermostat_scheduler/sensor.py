@@ -32,6 +32,7 @@ class ThermostatScheduleSensor(CoordinatorEntity, SensorEntity):
             "weekly_schedule": self._unit.get("weekly_entries", []),
             "comfort_temperature": self._unit.get("comfort_temperature"),
             "reduced_temperature": self._unit.get("reduced_temperature"),
+            "weekly_templates": self._unit.get("weekly_templates", []),
         }
 
     @property
