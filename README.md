@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.11.1`
+**Version:** `0.12.0`
 
 ## Funktionen
 
@@ -14,6 +14,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 - Wochenplan-Service zum Schreiben von Schaltpunkten
 - Wochenplan zwischen Thermostaten übernehmen und als JSON sichern oder wiederherstellen
 - Rückgängig-/Wiederholen-Funktion für Änderungen im Wochenplan
+- Vorhandene FRITZ!Box-Thermostat-Zeitplanvorlagen direkt in der Lovelace-Karte auswählen, bearbeiten und zurückspeichern
 - Schreibvorgänge werden nach dem Übertragen durch erneutes Auslesen verifiziert
 - Eine leere Woche deaktiviert den Wochen-Timer und setzt die aktuelle Solltemperatur auf die konfigurierte Absenktemperatur
 - Grafische Lovelace-Karte mit Wochenübersicht und Zeit-Editor
@@ -48,11 +49,11 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.11.1
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.12.0
       type: module
 ```
 
-Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Am Desktop erfolgt die Bearbeitung grafisch durch Ziehen im Wochenplan. Auf Smartphones wird beim Bearbeiten stattdessen eine kompakte Eingabeansicht mit Von-/Bis-Uhrzeiten pro Wochentag angezeigt. Komfort- und Absenktemperatur können direkt in der Karte geändert und gespeichert werden. Im Bearbeitungsmodus kann oberhalb des Wochenplans zwischen **Komfort** und **Absenkung** gewählt werden. Anschließend lässt sich im Wochenplan mit gedrückter Maustaste oder per Finger ein rechteckiger Zeitraum über Uhrzeiten und Wochentage aufziehen. Der markierte Uhrzeitbereich wird auf alle berührten Tageszeilen angewendet. Komfort fügt die Zeit hinzu, Absenkung nimmt sie aus bestehenden Komfortzeiten heraus. Die Auswahl funktioniert auch über bereits eingefärbte Bereiche. Start und Ende lassen sich weiterhin über die Balkenkanten verändern. Überschneidende Komfortzeiträume werden zusammengeführt; maximal acht Komfortzeiträume pro Tag sind möglich. Zum Kopieren eines ganzen Tagesplans die Tagesbeschriftung greifen und nach unten oder oben auf einen anderen Tag ziehen; alle dazwischenliegenden Tage übernehmen den gleichen Zeitplan. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
+Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Am Desktop erfolgt die Bearbeitung grafisch durch Ziehen im Wochenplan. Auf Smartphones wird beim Bearbeiten stattdessen eine kompakte Eingabeansicht mit Von-/Bis-Uhrzeiten pro Wochentag angezeigt. Komfort- und Absenktemperatur können direkt in der Karte geändert und gespeichert werden. Im Bearbeitungsmodus kann oberhalb des Wochenplans zwischen **Komfort** und **Absenkung** gewählt werden. Anschließend lässt sich im Wochenplan mit gedrückter Maustaste oder per Finger ein rechteckiger Zeitraum über Uhrzeiten und Wochentage aufziehen. Der markierte Uhrzeitbereich wird auf alle berührten Tageszeilen angewendet. Komfort fügt die Zeit hinzu, Absenkung nimmt sie aus bestehenden Komfortzeiten heraus. Die Auswahl funktioniert auch über bereits eingefärbte Bereiche. Start und Ende lassen sich weiterhin über die Balkenkanten verändern. Überschneidende Komfortzeiträume werden zusammengeführt; maximal acht Komfortzeiträume pro Tag sind möglich. Zum Kopieren eines ganzen Tagesplans die Tagesbeschriftung greifen und nach unten oder oben auf einen anderen Tag ziehen; alle dazwischenliegenden Tage übernehmen den gleichen Zeitplan. Über den Vorlagenbereich lassen sich passende, in der FRITZ!Box gespeicherte Thermostat-Zeitplanvorlagen öffnen, inklusive Vorlagenname und Wochenschaltpunkten bearbeiten und zurück in die FRITZ!Box schreiben. Das Bearbeiten einer Vorlage ändert nicht automatisch den aktiven Wochenplan des Thermostats; die Vorlage muss anschließend bei Bedarf in der FRITZ!Box angewendet werden. Beim Speichern wird der vollständige Wochenplan über den Integrationsdienst `fritzbox_thermostat_scheduler.set_weekly_schedule` an die FRITZ!Box übertragen.
 
 ## Manuelle Installation
 
@@ -79,8 +80,12 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.11.1
+## Version 0.12.0
 
+- Vorhandene FRITZ!Box-Thermostat-Zeitplanvorlagen passend zum ausgewählten Thermostat auflisten
+- Vorlagenname und wöchentliche Komfort-/Absenk-Schaltpunkte direkt im Zeitplan-Editor bearbeiten
+- Änderungen über die FRITZ!Box Smart-Home-REST-API in der ausgewählten Vorlage speichern und durch erneutes Auslesen verifizieren
+- Automatisch erzeugte Vorlagen und Vorlagen anderer Gerätetypen werden nicht zur Bearbeitung angeboten
 - Fehler beim Speichern einer vollständig leeren Woche behoben: AVM akzeptiert keinen einzelnen Absenk-Schaltpunkt; die leere Woche wird jetzt als deaktivierter Wochen-Timer im manuellen Absenkmodus gespeichert
 - Beim Speichern einer leeren Woche wird die aktuelle Solltemperatur auf die konfigurierte Absenktemperatur gesetzt und anschließend zurückgelesen/verifiziert
 - Leere Eintragslisten sind im Wochenplan-Service zulässig
