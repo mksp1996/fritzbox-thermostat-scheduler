@@ -142,6 +142,21 @@ test("undo and redo restore complete weekly drafts", () => {
   assert.equal(card._draft[0][0].end, 540);
 });
 
+test("template weekly schedule can be loaded into the weekly editor draft", () => {
+  const card = createCard([]);
+  const draft = card._makeDraft([
+    { time: 480, preset: "comfort" },
+    { time: 600, preset: "reduced" },
+    { time: 1920, preset: "comfort" },
+    { time: 2040, preset: "reduced" }
+  ]);
+  assert.deepEqual(toPlain(draft), [
+    [{ start: 480, end: 600 }],
+    [{ start: 480, end: 600 }],
+    [], [], [], [], []
+  ]);
+});
+
 test("schedule state parser ignores malformed entries and keeps valid presets", () => {
   const card = createCard([[], [], [], [], [], [], []]);
   const schedule = card._scheduleFromState({
