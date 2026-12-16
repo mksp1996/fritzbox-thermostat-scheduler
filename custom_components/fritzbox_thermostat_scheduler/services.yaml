@@ -29,3 +29,34 @@ refresh_schedule:
       required: false
       selector:
         text:
+
+set_weekly_template:
+  name: FRITZ!Box-Zeitplanvorlage speichern
+  description: Speichert den bearbeiteten Wochenplan und Namen einer vorhandenen Thermostat-Vorlage direkt in der FRITZ!Box.
+  fields:
+    unit_uid:
+      name: Thermostat-UID
+      required: true
+      selector:
+        text:
+    template_uid:
+      name: Vorlagen-UID
+      required: true
+      selector:
+        text:
+    name:
+      name: Vorlagenname
+      required: true
+      selector:
+        text:
+    entries:
+      name: Schaltpunkte
+      description: Leere Liste deaktiviert den Timer in der Vorlage; ansonsten Schaltpunkte mit time und temperaturePreset.
+      required: true
+      example:
+        - time: 390
+          temperaturePreset: comfort
+        - time: 1320
+          temperaturePreset: reduced
+      selector:
+        object:
