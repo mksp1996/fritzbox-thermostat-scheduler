@@ -117,9 +117,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             overview = await api.async_overview()
             result = {}
             template_map = {}
-            # Templates are returned as summaries in the overview. Fetch the
-            # configuration only for thermostat templates containing a timer.
-            for template_summary in overview.get("templates", []):
+            # FRITZ!Box exposes templates through a dedicated overview endpoint,
+            # not through /smarthome/overview (which only lists devices/units here).
+            template_overview = await api.async_get_templates_overview()
+            template_summaries = (
+                template_overview
+                if isinstance(template_overview, list)
+                else template_overview.get("templates", [])
+            )
+            for template_summary in template_summaries:
                 template_uid = str(
                     template_summary.get("UID") or template_summary.get("uid") or ""
                 )
