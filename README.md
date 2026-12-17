@@ -81,8 +81,10 @@ Pro erkanntem Thermostat werden diese Entitäten angelegt:
 
 Das Integrationssymbol verwendet das FRITZ! F!-Signet. Für helle und dunkle Home-Assistant-Oberflächen liegen Varianten unter `custom_components/fritzbox_thermostat_scheduler/brand/`.
 
-## Version 0.13.2
+## Version 0.13.3
 
+- Fehler behoben, durch den sich das Auswahlmenü der FRITZ!Box-Zeitplanvorlagen bei Home-Assistant-Zustandsupdates sofort wieder schloss
+- Das Dropdown bleibt jetzt während der Auswahl geöffnet; andere Karteninhalte werden während der Bedienung nicht neu aufgebaut
 - Die zuletzt ergänzten sieben Text-Entitäten je FRITZ!Box-Vorlage wurden zurückgenommen, da die Änderung die Verfügbarkeit der bestehenden Text-Entitäten beeinträchtigte
 - Die bisherigen Tages-Text-Entitäten der Thermostate sind wiederhergestellt
 - Die Vorlagensensoren und die übrige Vorlagenverwaltung bleiben erhalten
