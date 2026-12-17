@@ -29,10 +29,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    // Preserve focused temperature fields while HA sends unrelated state updates.
+    // Preserve interactive controls while HA sends unrelated state updates.
+    // Replacing shadowRoot.innerHTML while a native select is open closes its menu.
     var focused = this.shadowRoot && this.shadowRoot.activeElement;
     if (this._drag || (focused && focused.matches &&
-        focused.matches("[data-temperature], [data-field], [data-template-name]"))) return;
+        focused.matches("[data-temperature], [data-field], [data-template-name], [data-template-select]"))) return;
     this._render();
   }
 
