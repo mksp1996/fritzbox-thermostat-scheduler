@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.13.0`
+**Version:** `0.14.0`
 
 ## Funktionen
 
@@ -31,6 +31,18 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 6. Home Assistant neu starten.
 7. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach der Integration suchen.
 
+## Festes Dashboard „FRITZ!Box Wochenprogramm“
+
+Nach Installation oder Update und einem vollständigen Home-Assistant-Neustart erscheint automatisch der zusätzliche Seitenleisten-Eintrag **FRITZ!Box Wochenprogramm** (`/fritzbox-wochenprogramm`). Die Seite ist unabhängig von Lovelace und benötigt keine manuelle Ressource oder YAML-Konfiguration.
+
+- Automatische Auswahl aller verfügbaren Thermostat-Heizplansensoren dieser Integration.
+- Breite Wochenübersicht mit türkisfarbenen Komfortzeiten, Tagesstatus und aktueller Uhrzeit gemäß Home-Assistant-Zeitzone.
+- Wochenplan im unterstützten 15-Minuten-Raster bearbeiten: Verschieben/Größe, Komfort einzeichnen und Absenkung einzeichnen.
+- Komfort- und Absenktemperaturen, Zeitplanvorlagen, Undo/Redo, Tageskopie und Backup wie in der bestehenden Karte.
+- Live-Hervorhebung des aktuellen Zeitfensters **laut gespeichertem Plan**, nicht der tatsächlichen Ventilstellung.
+- Automatischer Dark Mode passend zum Home-Assistant-Theme; auf Mobilgeräten bleiben die bisherigen präzisen Zeitfelder erhalten.
+- Der vorhandene Lovelace-Kartentyp bleibt erhalten. Beim Thermostatwechsel muss ein laufender Entwurf erst gespeichert oder abgebrochen werden.
+
 ## Grafische Wochenzeitplan-Karte
 
 Die Lovelace-Karte ist direkt in der Integration enthalten. Bei normalen, speicherbasierten Dashboards wird die Kartenressource nach dem Home-Assistant-Neustart automatisch registriert.
@@ -50,7 +62,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.13.0
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.14.0
       type: module
 ```
 

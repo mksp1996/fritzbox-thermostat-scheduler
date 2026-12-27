@@ -33,7 +33,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     // Replacing shadowRoot.innerHTML while a native select is open closes its menu.
     var focused = this.shadowRoot && this.shadowRoot.activeElement;
     if (this._drag || (focused && focused.matches &&
-        focused.matches("[data-temperature], [data-field], [data-template-name], [data-template-select]"))) return;
+        focused.matches("[data-temperature], [data-field], [data-template-name], [data-template-select], [data-copy-source]"))) return;
     this._render();
   }
 
@@ -334,7 +334,40 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     return transitions;
   }
 
-  _timeline(intervals, dayIndex) {
+  _dashboardEnabled() { return this._config?.dashboard === true; }
+
+  _dashboardNow() {
+    const options = {weekday:"short", hour:"2-digit", minute:"2-digit", hourCycle:"h23"};
+    const timeZone = this._hass?.config?.time_zone;
+    let parts;
+    try {
+      parts = new Intl.DateTimeFormat("en-US", {...options, ...(timeZone ? {timeZone} : {})}).formatToParts(new Date());
+    } catch {
+      parts = new Intl.DateTimeFormat("en-US", options).formatToParts(new Date());
+    }
+    const value = type => parts.find(part => part.type === type)?.value;
+    return {day:["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].indexOf(value("weekday")), minute:(Number(value("hour")) % 24)*60 + Number(value("minute"))};
+  }
+
+  _dashboardChart(draft) {
+    const now = this._dashboardNow();
+    const state = this._hass.states[this._config.entity];
+    const confirmed = this._makeDraft(this._scheduleFromState(state));
+    const attrs = state.attributes || {};
+    const temp = value => value == null ? "" : " " + Number(value).toLocaleString("de-DE") + " °C";
+    const rows = draft.map((intervals, day) => {
+      const today = now.day === day;
+      const isDraft = !!this._activeTemplate || (this._editing && JSON.stringify(intervals) !== JSON.stringify(confirmed[day]));
+      const active = today && !isDraft && intervals.some(period => period.start <= now.minute && now.minute < period.end);
+      const note = isDraft ? "Entwurf" : active ? "Jetzt aktiv" : intervals.length ? intervals.length + " Fenster" : "Absenkung";
+      const copyHandle = this._editing ? '<span class="copy-day-handle" aria-hidden="true">⠿</span>' : "";
+      return '<div class="chart-row'+(today?' today':'')+'" data-day-row="'+day+'"><div class="day-name'+(this._editing?' day-copy-source':'')+'" data-copy-day="'+(this._editing?day:'')+'" title="'+(this._editing?'Tagesplan greifen und auf andere Wochentage ziehen':'')+'">'+copyHandle+'<span>'+DAY_NAMES[day]+'</span>'+(today?'<i class="today-dot"></i>':'')+'</div>'+this._timeline(intervals,day,{today,now:now.minute,active,isDraft})+'<span class="day-status'+(active?' active':'')+'">'+note+'</span></div>';
+    }).join("");
+    const ticks = [0,6,12,18,24].map(h => '<span>'+String(h).padStart(2,"0")+':00</span>').join("");
+    return '<div class="hours"><div class="hours-spacer"></div><div class="hour-labels">'+ticks+'</div><div></div></div><div class="chart">'+rows+'</div><div class="legend"><span><i class="comfort-dot"></i>Komfort'+this._escape(temp(attrs.comfort_temperature))+'</span><span><i class="reduced-dot"></i>Absenkung'+this._escape(temp(attrs.reduced_temperature))+'</span><span><i class="draft-dot"></i>Entwurf</span><span><i class="active-dot"></i>Aktuelles Zeitfenster laut Plan</span><span><i class="now-dot"></i>Jetzt · '+this._formatTime(now.minute,false)+'</span></div>';
+  }
+
+  _timeline(intervals, dayIndex, options = {}) {
     var self = this;
     var bars = intervals.map(function (period, index) {
       var left = (period.start / DAY_MINUTES) * 100;
@@ -344,15 +377,17 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         ? '<span class="drag-handle start" data-drag-edge="start" title="Startzeit ziehen"></span>' +
           '<span class="drag-handle end" data-drag-edge="end" title="Endzeit ziehen"></span>'
         : "";
-      return '<div class="bar' + (self._editing ? ' draggable' : '') + '" data-day="' + dayIndex +
+      return '<div class="bar' + (self._editing ? ' draggable' : '') + (options.isDraft ? ' draft' : '') + (options.active && period.start <= options.now && options.now < period.end ? ' active' : '') + '" data-day="' + dayIndex +
         '" data-index="' + index + '" style="left:' + left + "%;width:" + width + '%" title="' +
         self._escape(label) + '">' + handles + '<span class="bar-label">' +
         (width > 13 ? self._escape(label) : "") + "</span></div>";
     }).join("");
-    return '<div class="track' + (this._editing ? ' draw-enabled' : '') + '" data-day="' + dayIndex + '">' + bars + "</div>";
+    const marker = options.today ? '<span class="now-marker" style="left:'+options.now/DAY_MINUTES*100+'%" title="Jetzt '+this._formatTime(options.now,false)+'"></span>' : "";
+    return '<div class="track' + (this._editing ? ' draw-enabled' : '') + (this._dashboardEnabled() && this._drawPreset === "move" ? ' move-mode' : '') + '" data-day="' + dayIndex + '">' + bars + marker + "</div>";
   }
 
   _renderChart(draft) {
+    if (this._dashboardEnabled()) return this._dashboardChart(draft);
     var self = this;
     var rows = draft.map(function (intervals, day) {
       var copyHandle = self._editing ? '<span class="copy-day-handle" aria-hidden="true">⠿</span>' : "";
@@ -389,9 +424,9 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
   _render() {
     if (!this.shadowRoot || !this._config || !this._hass) return;
     var state = this._hass.states[this._config.entity];
-    if (!state) {
-      this.shadowRoot.innerHTML = '<ha-card><div class="pad">Heizplan-Entität nicht gefunden: ' +
-        this._escape(this._config.entity) + "</div></ha-card>";
+    if (!state || (this._dashboardEnabled() && ["unknown","unavailable"].includes(state.state))) {
+      this.shadowRoot.innerHTML = '<ha-card><div style="padding:18px;color:var(--primary-text-color)">Heizplan-Entität momentan nicht verfügbar: ' +
+        this._escape(this._config.entity) + (this._draft ? '<p>Der Entwurf bleibt erhalten, bis die Verbindung wieder verfügbar ist.</p>' : '') + "</div></ha-card>";
       return;
     }
     var attributes = state.attributes || {};
@@ -440,6 +475,31 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       "@media(max-width:760px){ha-card{padding:13px}ha-card.editing .schedule-visual{display:none}ha-card.editing .manual-editor{display:block}.edit-day{grid-template-columns:minmax(0,1fr);gap:8px}.edit-day h4{grid-column:1;margin:2px 0 0}.period{grid-column:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}.period label{display:flex;flex-direction:column;gap:4px;min-width:0}.period label .sr-only{position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;border:0;color:var(--secondary-text-color);font-size:.75rem}.period input{width:100%;min-width:0;padding:10px 7px;font-size:1rem}.period .to{display:none}.remove{align-self:end;min-height:40px}.add{grid-column:1;min-height:40px}.empty{grid-column:1}.chart-row,.hours{grid-template-columns:68px 1fr}.legend{margin-left:76px}}"
     ].join("");
 
+    if (this._dashboardEnabled()) styles += `
+      ha-card.dashboard{--week-teal:#087f72;--week-active:#159a62;--week-ink:#172a38;--week-muted:#607482;--week-line:#e1e8ec;--week-track:#f4f7f8;--week-surface:#fff;--week-selected:#e6f5ee;--primary-text-color:var(--week-ink);--secondary-text-color:var(--week-muted);--divider-color:var(--week-line);--secondary-background-color:var(--week-track);--card-background-color:var(--week-surface);--primary-color:var(--week-teal);--text-primary-color:#fff;box-sizing:border-box;padding:clamp(16px,2.4vw,32px);border:1px solid var(--week-line);border-radius:24px;background:var(--week-surface);color:var(--week-ink);box-shadow:0 3px 16px #163c4e07}
+      ha-card.dashboard.dark{--week-ink:#edf5f6;--week-muted:#a3b8c2;--week-line:#354953;--week-track:#25353e;--week-surface:#18252e;--week-selected:#163c34;--week-teal:#65d9bf;--text-primary-color:#112b25;color-scheme:dark;box-shadow:0 3px 16px #0002}
+      .dashboard h3{font-size:clamp(20px,2vw,25px);font-weight:750}.dashboard .subtitle{font-size:13px}.dashboard .head ha-icon{color:var(--week-teal)}
+      .dashboard .hours,.dashboard .chart-row{grid-template-columns:125px minmax(0,1fr) 120px;gap:12px}.dashboard .hours{margin-top:22px;font-size:12px}.dashboard .chart{gap:0}
+      .dashboard .chart-row{border-top:1px solid var(--week-line);border-radius:9px;padding:8px 0;margin:0}.dashboard .chart-row.today{background:var(--week-track)}
+      .dashboard .day-name{font-weight:700;font-size:14px;padding-left:8px}.dashboard .today .day-name,.dashboard .day-status.active{color:var(--week-teal);font-weight:700}
+      .today-dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--week-teal)}
+      .dashboard .day-status{color:var(--week-muted);font-size:12px;overflow-wrap:anywhere}
+      .dashboard .track{height:48px;border:1px solid var(--week-line);border-radius:9px;box-sizing:border-box}
+      .dashboard .bar{background:#087f72;color:#fff;font-weight:700;font-size:12px;line-height:40px;border-radius:6px;display:grid;place-items:center}
+      .dashboard .bar.active{background:#159a62;outline:1px solid #fff9;outline-offset:-2px}.dashboard .bar.draft{border:2px dashed #ffc877}
+      .dashboard .bar-label{overflow:hidden;max-width:100%;text-overflow:clip}.dashboard .drag-handle{width:12px;border:0;background:#ffffff25}
+      .dashboard .drag-handle:after{content:"";position:absolute;top:7px;left:4px;width:3px;height:13px;border-left:1px solid white;border-right:1px solid white}
+      .dashboard .legend{margin:18px 0 22px;gap:10px 18px;flex-wrap:wrap;font-size:12px}.dashboard .legend i{width:14px;height:9px;background:#087f72}
+      .dashboard .legend .reduced-dot{background:var(--week-track)}.dashboard .legend .draft-dot{border:1px dashed #ffc877}.dashboard .legend .active-dot{background:#159a62}.dashboard .legend .now-dot{width:2px;height:14px;background:#e87945}
+      .now-marker{position:absolute;inset-block:0;width:2px;background:#e87945;pointer-events:none;z-index:10}
+      .dashboard .draw-tools{margin:20px 0 8px;gap:8px}.dashboard .draw-label{font-size:13px}.dashboard .preset-button{min-height:44px;font-size:13px;padding:9px 13px;background:var(--week-surface);font-weight:650;color:var(--week-ink)}.dashboard .preset-button.selected{color:var(--week-teal);background:var(--week-selected);border-color:var(--week-teal)}
+      .dashboard .track.move-mode{cursor:default}.dashboard .track.move-mode .bar{cursor:grab}.dashboard .draw-preview.comfort{background:#087f72}
+      .dashboard .tool-hint{margin:8px 0 0;color:var(--week-muted);font-size:12px}.dashboard .actions{padding-top:16px;border-top:1px solid var(--week-line)}.dashboard .actions button{min-height:44px;font-weight:700}
+      .dashboard button:focus-visible,.dashboard select:focus-visible,.dashboard input:focus-visible{outline:2px solid var(--week-teal);outline-offset:2px}
+      @media(max-width:900px){.dashboard .hours,.dashboard .chart-row{grid-template-columns:90px minmax(0,1fr) 85px;gap:8px}.dashboard .day-name{font-size:12px}.dashboard .day-status{font-size:11px}}
+      @media(max-width:520px){ha-card.dashboard{padding:12px;border-radius:16px}.dashboard .hours,.dashboard .chart-row{grid-template-columns:72px minmax(0,1fr) 0;gap:5px}.dashboard .chart-row{padding:6px 0}.dashboard .track{height:34px}.dashboard .day-name{padding-left:0;font-size:10px}.dashboard .day-status{display:none}.dashboard .bar-label{display:none}.dashboard .hours{font-size:9px}.dashboard .legend{gap:7px 10px;font-size:10px}.dashboard .template-tools select{min-width:0;width:100%}.dashboard .template-tools label{width:100%}}
+    `;
+
     var templateTools = "";
     if (!this._editing && weeklyTemplates.length) {
       var templateOptions = weeklyTemplates.map(function (item) {
@@ -460,6 +520,10 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         '" data-action="preset-comfort">Komfort ' + this._escape(formatTemp(comfort)) + '</button>' +
         '<button class="preset-button' + (this._drawPreset === "reduced" ? ' selected' : '') +
         '" data-action="preset-reduced">Absenkung ' + this._escape(formatTemp(reduced)) + '</button></div>';
+      if (this._dashboardEnabled()) {
+        drawControls = drawControls.replace('<span class="draw-label">Einzeichnen:</span>', '<span class="draw-label">Bearbeiten:</span><button class="preset-button'+(this._drawPreset==="move"?' selected':'')+'" data-action="preset-move">Verschieben / Größe</button>');
+        drawControls += '<p class="tool-hint">'+(this._drawPreset==="move"?'Block ziehen oder Kante greifen, um Anfang und Ende zu ändern.':'Zeitbereich über einen oder mehrere Tage ziehen. Änderungen bleiben bis zum Speichern ein Entwurf.')+'</p>';
+      }
       var sourceOptions = this._otherThermostatOptions();
       var editTools = '<div class="edit-tools">' +
         '<div class="tool-group"><button data-action="undo"' + (this._undoStack.length ? "" : " disabled") + '>↶ Rückgängig</button>' +
@@ -483,8 +547,11 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       editor = '<div class="actions"><button class="primary" data-action="edit">Zeiten bearbeiten</button></div>';
     }
 
+    const dashboard = this._dashboardEnabled();
+    const dark = this._hass.themes?.darkMode ?? (typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const cardClass = (this._editing ? "editing " : "") + (dashboard ? "dashboard " + (dark ? "dark" : "") : "");
     this.shadowRoot.innerHTML = "<style>" + styles + "</style>" +
-      '<ha-card' + (this._editing ? ' class="editing"' : '') + '><div class="head"><div><h3>' + this._escape(name) + '</h3><div class="subtitle">Wochenzeitplan · 7 Tage</div></div>' +
+      '<ha-card class="'+cardClass+'"><div class="head"><div><h3>' + this._escape(dashboard?"Wochenprogramm":name) + '</h3><div class="subtitle">'+(dashboard?this._escape(name)+' · Zeitfenster im 15-Minuten-Raster bearbeiten':'Wochenzeitplan · 7 Tage')+'</div></div>' +
       '<ha-icon icon="mdi:calendar-clock"></ha-icon></div><div class="temps"><div class="temp">Komfort<strong>' +
       this._escape(formatTemp(comfort)) + '</strong></div><div class="temp">Absenkung<strong>' +
       this._escape(formatTemp(reduced)) + "</strong></div></div>" +
@@ -617,6 +684,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (!this._editing || this._busy || this._drag ||
         (event.button !== undefined && event.button !== 0)) return;
 
+    if (this._dashboardEnabled() && this._drawPreset === "move") return;
     var track = trackOverride || event.currentTarget;
     var day = Number(track.dataset.day);
     var startMinute = this._snapMinute(event.clientX, track);
@@ -766,7 +834,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     if (!this._editing || this._busy || this._drag || (event.button !== undefined && event.button !== 0)) return;
     var bar = event.currentTarget;
     var edge = event.target.closest("[data-drag-edge]");
-    if (!edge) {
+    if (!edge && !(this._dashboardEnabled() && this._drawPreset === "move")) {
       this._beginDraw(event, bar.parentElement);
       return;
     }
@@ -1079,8 +1147,8 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       this._render();
       return;
     }
-    if (action === "preset-comfort" || action === "preset-reduced") {
-      this._drawPreset = action === "preset-comfort" ? "comfort" : "reduced";
+    if (action === "preset-comfort" || action === "preset-reduced" || (action === "preset-move" && this._dashboardEnabled())) {
+      this._drawPreset = action.slice("preset-".length);
       this._render();
       return;
     }
@@ -1090,6 +1158,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
       this._undoStack = [];
       this._redoStack = [];
       this._editing = true;
+      if (this._dashboardEnabled()) this._drawPreset = "move";
       this._render();
       return;
     }
@@ -1270,4 +1339,156 @@ if (!customElements.get("fritzbox-thermostat-schedule-card-editor")) {
     }
   }
   customElements.define("fritzbox-thermostat-schedule-card-editor", FritzboxThermostatScheduleCardEditor);
+}
+
+
+// Fixed Home Assistant sidebar page. The Lovelace card remains unchanged for
+// existing dashboards; the page reuses the same editor with a wider layout.
+class FritzboxThermostatSchedulePanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode:"open"});
+    this._entity = "";
+  }
+
+  connectedCallback() {
+    this._render();
+    if (this._clockTimer == null) {
+      this._clockTimer = setInterval(() => {
+        if (!this._card || !this._hass) return;
+        const now = this._card._dashboardNow();
+        const key = now.day + ":" + now.minute;
+        if (key !== this._clockKey) {
+          this._clockKey = key;
+          this._card.hass = this._hass;
+        }
+      }, 15000);
+    }
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._clockTimer);
+    this._clockTimer = null;
+    const card = this._card;
+    if (card?._drag) {
+      if (card._drag.kind === "draw") card._finishDraw(true);
+      else if (card._drag.kind === "copy-day") card._finishCopyDay(true);
+      else card._finishDrag(true);
+    }
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  set narrow(value) {
+    this._narrow = value;
+    this._render();
+  }
+
+  _availableSchedules() {
+    const states = this._hass?.states || {};
+    return Object.entries(states).filter(([id,state]) => {
+      const attr = state?.attributes || {};
+      // Actual integration sensors carry a unit UID and a weekly schedule.
+      // Templates (template_uid without unit_uid) and unrelated sensors aren't selectable.
+      return id.startsWith("sensor.") && !!attr.unit_uid && !attr.template_uid &&
+        Array.isArray(attr.weekly_schedule) && Object.hasOwn(attr,"weekly_templates");
+    }).map(([id,state]) => ({
+      id,
+      name: state.attributes.friendly_name || state.state || id,
+      available: !["unknown","unavailable"].includes(state.state)
+    })).sort((a,b) => a.name.localeCompare(b.name,"de") || a.id.localeCompare(b.id));
+  }
+
+  _selectEntity(entity) {
+    if (entity === this._entity) return;
+    if (this._card?._busy || this._card?._editing || this._card?._drag) {
+      this._message.textContent = "Bitte die aktuelle Bearbeitung erst speichern oder abbrechen.";
+      this._select.value = this._entity;
+      return;
+    }
+    const option = this._availableSchedules().find(item => item.id === entity && item.available);
+    if (!option) { this._select.value = this._entity; return; }
+    this._entity = entity;
+    this._message.textContent = "";
+    this._render();
+  }
+
+  _render() {
+    if (!this.shadowRoot || !this._hass) return;
+    if (!this._select) {
+      this.shadowRoot.innerHTML = `<style>
+        :host{display:block;width:100%;height:100%;overflow:auto;background:var(--primary-background-color,#f4f6f8);font:inherit}
+        *{box-sizing:border-box}
+        .page{min-height:100%;padding:clamp(12px,2.5vw,34px);background:#f4f6f8;color:#172a38;--line:#e1e8ec;--surface:#fff;--muted:#607482;--brand:#087f72}
+        .page.dark{background:#101a21;color:#edf5f6;--line:#354953;--surface:#18252e;--muted:#a3b8c2;--brand:#65d9bf;color-scheme:dark}
+        .shell{max-width:1800px;margin:auto}
+        header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+        .brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px}
+        button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:11px;min-height:42px}
+        button{display:grid;place-items:center;width:42px;padding:0;cursor:pointer}
+        button ha-icon{--mdc-icon-size:24px;color:var(--brand)}
+        select{padding:9px 13px;width:min(310px,100%);min-width:0}
+        label{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+        button:focus-visible,select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+        #message{font-size:13px;color:var(--muted);margin:0 0 12px}
+        #message:empty{display:none}
+        #empty{padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:20px;color:var(--muted)}
+        [hidden]{display:none!important}
+        @media(max-width:600px){header{align-items:flex-start;flex-direction:column}.brand{font-size:15px}label,select{width:100%}}
+      </style><main class="page"><div class="shell"><header><div class="brand"><button aria-label="Home Assistant Menü öffnen" title="Home Assistant Menü öffnen"><ha-icon icon="mdi:menu"></ha-icon></button><span>FRITZ!Box Wochenprogramm</span></div><label>Thermostat<select aria-label="Thermostat auswählen"></select></label></header><p id="message" role="status"></p><div id="empty" hidden>Keine FRITZ!Box-Heizplan-Entitäten gefunden. Prüfe, ob die Thermostat-Scheduler-Integration eingerichtet und verbunden ist.</div><div id="card"></div></div></main>`;
+      this._page = this.shadowRoot.querySelector(".page");
+      this._select = this.shadowRoot.querySelector("select");
+      this._message = this.shadowRoot.querySelector("#message");
+      this._empty = this.shadowRoot.querySelector("#empty");
+      this._container = this.shadowRoot.querySelector("#card");
+      this._select.addEventListener("change", () => this._selectEntity(this._select.value));
+      this.shadowRoot.querySelector("button").addEventListener("click", () => {
+        this.dispatchEvent(new Event("hass-toggle-menu",{bubbles:true,composed:true}));
+      });
+    }
+    const dark = this._hass.themes?.darkMode ?? (typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    this._page.classList.toggle("dark", !!dark);
+    const options = this._availableSchedules();
+    if (!this._entity) this._entity = options.find(item => item.available)?.id || "";
+    if (this._entity && !options.some(item => item.id === this._entity)) {
+      options.push({id:this._entity,name:this._entity,available:false});
+    }
+    const signature = JSON.stringify(options);
+    if (this._optionsSignature !== signature && this.shadowRoot.activeElement !== this._select) {
+      this._select.replaceChildren();
+      if (!this._entity) {
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Thermostat wählen …";
+        this._select.append(placeholder);
+      }
+      for (const item of options) {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.name + (item.available?"":" (nicht verfügbar)");
+        option.disabled = !item.available;
+        this._select.append(option);
+      }
+      this._select.value = this._entity;
+      this._select.disabled = !options.some(item => item.available);
+      this._optionsSignature = signature;
+    }
+    this._empty.hidden = !!this._entity;
+    if (!this._entity) return;
+    if (!this._card || this._cardEntity !== this._entity) {
+      const card = document.createElement("fritzbox-thermostat-schedule-card");
+      card.setConfig({entity:this._entity,dashboard:true});
+      this._container.replaceChildren(card);
+      this._card = card;
+      this._cardEntity = this._entity;
+    }
+    this._card.hass = this._hass;
+  }
+}
+
+if (!customElements.get("fritzbox-thermostat-schedule-panel")) {
+  customElements.define("fritzbox-thermostat-schedule-panel", FritzboxThermostatSchedulePanel);
 }

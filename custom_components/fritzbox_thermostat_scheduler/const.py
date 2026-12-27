@@ -15,3 +15,4 @@ _MANIFEST = json.loads(
 INTEGRATION_VERSION = _MANIFEST["version"]
 FRONTEND_URL_BASE = "/fritzbox-thermostat-scheduler"
 FRONTEND_CARD_FILENAME = "thermostat-schedule-card.js"
+FRONTEND_PANEL_PATH = "fritzbox-wochenprogramm"
