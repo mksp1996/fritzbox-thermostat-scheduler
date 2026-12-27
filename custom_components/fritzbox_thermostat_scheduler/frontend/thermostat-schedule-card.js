@@ -1342,6 +1342,254 @@ if (!customElements.get("fritzbox-thermostat-schedule-card-editor")) {
 }
 
 
+
+/**
+ * The fixed dashboard has its own custom element and markup. Do not instantiate
+ * the public Lovelace card by its tag: a cached older Lovelace resource can
+ * already own that tag and would silently render the old orange design.
+ */
+class FritzboxFixedWeekCard extends FritzboxThermostatScheduleCard {
+  constructor() {
+    super();
+    this._drawPreset = "move";
+    this._baseline = null;
+    this._baselineKey = "";
+    this._templateBaseName = "";
+    this._temperatureEdits = {};
+    this._detailsOpen = new Set();
+  }
+
+  _dashboardEnabled() { return true; }
+
+  set hass(hass) {
+    this._hass = hass;
+    const active = this.shadowRoot?.activeElement;
+    if (this._drag || (active?.matches?.("input,select") && !this._busy)) return;
+    this._render();
+  }
+
+  _stateForWeek() {
+    const state = this._hass?.states?.[this._config?.entity];
+    return state && !["unknown","unavailable"].includes(state.state) &&
+      Array.isArray(state.attributes?.weekly_schedule) && state.attributes?.unit_uid ? state : null;
+  }
+
+  _daysChanged() {
+    if (!this._draft || !this._baseline) return [];
+    return this._draft.flatMap((day,index) => JSON.stringify(day) !== JSON.stringify(this._baseline[index]) ? [index] : []);
+  }
+
+  _hasUnsavedChanges() {
+    return this._daysChanged().length > 0 ||
+      (!!this._activeTemplate && this._templateNameDraft !== this._templateBaseName) ||
+      Object.keys(this._temperatureEdits || {}).length > 0;
+  }
+
+  _syncDashboard(state) {
+    const key = this._config.entity + ":" + (this._activeTemplate?.uid || "");
+    const confirmed = this._makeDraft(this._scheduleFromState(state));
+    if (this._activeTemplate) {
+      // The base card has already loaded the selected template into the draft.
+      if (key !== this._baselineKey || !this._baseline) {
+        this._baseline = this._cloneDraft(this._draft);
+        this._templateBaseName = this._activeTemplate.name;
+        this._baselineKey = key;
+      }
+    } else if (!this._draft || key !== this._baselineKey ||
+      (!this._busy && !this._daysChanged().length)) {
+      if (!this._baseline || JSON.stringify(this._baseline) !== JSON.stringify(confirmed)) {
+        this._undoStack = [];
+        this._redoStack = [];
+      }
+      this._draft = this._cloneDraft(confirmed);
+      this._baseline = this._cloneDraft(confirmed);
+      this._baselineKey = key;
+      this._templateBaseName = "";
+    }
+    // Editing is always available on the fixed dashboard, but nothing is
+    // transmitted until the user presses the save button.
+    this._editing = true;
+    return confirmed;
+  }
+
+  _chartDashboard(confirmed, attrs) {
+    const now = this._dashboardNow();
+    const changed = this._daysChanged();
+    const temperature = value => value == null ? "" : " " + Number(value).toLocaleString("de-DE") + " °C";
+    return '<div class="hours"><span></span><div class="hour-labels">'+[0,6,12,18,24].map(h=>'<span style="left:'+h/24*100+'%">'+String(h).padStart(2,"0")+':00</span>').join("")+'</div><span></span></div>'+
+      '<div class="chart">'+this._draft.map((intervals,day)=>{
+        const today = now.day === day;
+        const dirty = changed.includes(day);
+        const active = !this._activeTemplate && today && !dirty && confirmed[day].some(p=>p.start<=now.minute && now.minute<p.end);
+        const note = dirty?"Entwurf":active?"Jetzt aktiv":intervals.length?intervals.length+" Fenster":"Absenkung";
+        return '<div class="chart-row'+(today?' today':'')+'" data-day-row="'+day+'"><div class="day-name day-copy-source" data-copy-day="'+day+'" title="Tagesplan greifen und auf andere Wochentage ziehen"><span class="long-day">'+DAY_NAMES[day]+'</span><span class="short-day">'+DAY_NAMES[day].slice(0,2)+'</span>'+(today?'<i class="today-dot"></i>':'')+'</div>'+
+          this._timeline(intervals,day,{today,now:now.minute,active,isDraft:dirty})+
+          '<span class="day-status'+(active?' active':'')+'">'+note+'</span></div>';
+      }).join("")+'</div>'+
+      '<div class="legend"><span><i class="comfort-dot"></i>Komfort'+this._escape(temperature(attrs.comfort_temperature))+'</span><span><i class="reduced-dot"></i>Absenkung'+this._escape(temperature(attrs.reduced_temperature))+'</span><span><i class="draft-dot"></i>Entwurf</span><span><i class="active-dot"></i>Aktuelles Zeitfenster laut Plan</span><span><i class="now-dot"></i>Jetzt · '+this._formatTime(now.minute,false)+'</span></div>';
+  }
+
+  _dashboardStyles() {
+    return `
+      :host{display:block;width:100%;font-family:Inter,Roboto,"Segoe UI",sans-serif;font-size:14px;min-width:0}
+      *{box-sizing:border-box}
+      .dashboard{--ink:#172a38;--muted:#607482;--line:#e1e8ec;--track:#f4f6f7;--surface:#fff;--teal:#087f72;--selected:#e6f5ee;--active:#159a62;--error:#ac3935;--button-text:#fff;--shadow:0 2px 10px #163c4e08;color:var(--ink);display:grid;gap:14px}
+      .dashboard.dark{--ink:#edf5f6;--muted:#a3b8c2;--line:#354953;--track:#25353e;--surface:#18252e;--teal:#65d9bf;--selected:#163c34;--active:#159a62;--error:#ffaaa0;--button-text:#122820;--shadow:0 2px 10px #0002;color-scheme:dark}
+      .week-card,.extra-card{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:clamp(16px,2.4vw,30px);box-shadow:var(--shadow);min-width:0}
+      .week-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:25px;flex-wrap:wrap}
+      h2,h3,p{margin:0}h2{font-size:clamp(20px,2vw,24px);font-weight:750;line-height:1.2;letter-spacing:-.3px}h3{font-size:16px;font-weight:720;line-height:1.3}
+      .muted,.subtitle{color:var(--muted);font-size:13px;line-height:1.45;margin-top:5px}
+      ::slotted(label){min-width:0}
+      button,select,input{font:inherit;color:var(--ink);border:1px solid var(--line);background:var(--surface);border-radius:10px;min-height:40px;padding:8px 12px}
+      button{cursor:pointer;font-weight:650}button:hover:not(:disabled){background:var(--track)}button:disabled,select:disabled,input:disabled{opacity:.52;cursor:not-allowed}button:focus-visible,select:focus-visible,input:focus-visible,.bar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+      .tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .tools .caption{color:var(--muted);font-size:13px;margin-right:3px}
+      .tool{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:43px;padding:8px 13px;font-size:13px}
+      .tool ha-icon{--mdc-icon-size:18px}
+      .tool.selected{border-color:var(--teal);background:var(--selected);color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}
+      .hint{color:var(--muted);font-size:13px;line-height:1.45;margin:10px 0 0}
+      .hours,.chart-row{display:grid;grid-template-columns:125px minmax(0,1fr) 115px;gap:10px;align-items:center}
+      .hours{margin:22px 0 8px;color:var(--muted);font-size:12px}
+      .hour-labels{position:relative;height:19px;min-width:0}
+      .hour-labels span{position:absolute;transform:translateX(-50%);white-space:nowrap}.hour-labels span:first-child{transform:none}.hour-labels span:last-child{transform:translateX(-100%)}
+      .chart-row{border-top:1px solid var(--line);padding:9px 0;border-radius:10px;min-width:0}
+      .chart-row.today{background:var(--track)}.chart-row.copy-target{background:var(--selected);outline:1px dashed var(--teal)}
+      .day-name{display:flex;align-items:center;gap:6px;padding:8px;font-size:14px;font-weight:720;min-width:0;cursor:grab;user-select:none;touch-action:none}
+      .today .day-name{color:var(--teal)}.today-dot{width:7px;height:7px;background:var(--teal);border-radius:50%;flex:none}
+      .short-day{display:none}.day-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere;padding-right:3px}.day-status.active{color:var(--teal);font-weight:750}
+      .track{position:relative;height:44px;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--line) calc(25% - 1px),var(--line) 25%),var(--track);border:1px solid var(--line);border-radius:9px;overflow:hidden;touch-action:none;user-select:none}
+      .track.draw-enabled{cursor:crosshair}.track.move-mode{cursor:default}
+      .bar{position:absolute;top:3px;bottom:3px;border-radius:6px;background:#087f72;color:#fff;display:flex;align-items:center;justify-content:center;min-width:0;font-size:11px;font-weight:750;overflow:hidden;text-align:center;white-space:nowrap;touch-action:none;user-select:none;cursor:crosshair}
+      .move-mode .bar{cursor:grab}
+      .bar.active{background:#159a62;outline:1px solid #fff9;outline-offset:-2px;box-shadow:0 0 0 1px #159a62}
+      .bar.draft{border:2px dashed #ffc877}.bar.dragging{z-index:8;cursor:grabbing}.bar.drag-invalid{background:var(--error)!important;color:white}.bar.drag-copy-preview{opacity:.72;pointer-events:none}
+      .bar-label{pointer-events:none;overflow:hidden;max-width:76%}
+      .drag-handle{position:absolute;top:0;bottom:0;width:min(14px,34%);background:#ffffff28;border-radius:3px;cursor:ew-resize;z-index:3;touch-action:none}
+      .drag-handle.start{left:0}.drag-handle.end{right:0}.drag-handle:after{content:"";position:absolute;top:5px;left:50%;transform:translateX(-50%);width:3px;height:12px;border-left:1px solid #fffd;border-right:1px solid #fffd}
+      .track:not(.move-mode) .drag-handle,.drag-copy-preview .drag-handle{display:none}
+      .draw-preview{position:absolute;top:3px;bottom:3px;z-index:5;pointer-events:none;border-radius:5px;box-sizing:border-box}
+      .draw-preview.comfort{background:#087f72;opacity:.8}.draw-preview.reduced{background:var(--track);border:2px dashed var(--teal);opacity:.95}
+      .now-marker{position:absolute;inset-block:0;width:2px;background:#e87945;pointer-events:none;z-index:10}
+      .legend{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted);margin:16px 0 21px}
+      .legend span{display:inline-flex;align-items:center;gap:6px}.legend i{width:14px;height:9px;border-radius:3px;background:#087f72;flex:none}
+      .legend .reduced-dot{background:var(--track);border:1px solid var(--line)}.legend .draft-dot{border:1px dashed #ffc877}.legend .active-dot{background:#159a62}.legend .now-dot{width:2px;height:14px;background:#e87945}
+      .week-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:17px}
+      .week-footer strong{font-size:15px}.footer-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+      .primary{background:var(--teal);color:var(--button-text);border-color:var(--teal);min-height:45px;padding:10px 15px}
+      .primary:hover:not(:disabled){background:var(--teal);filter:brightness(.93)}.primary:disabled{opacity:.55}
+      .status{color:var(--teal);font-size:13px;line-height:1.45;margin-top:10px}.error{color:var(--error);font-size:13px;line-height:1.45;margin-top:10px}
+      .extras{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+      .extra-card{border-radius:17px;padding:18px}
+      summary{font-weight:700;cursor:pointer;font-size:15px;line-height:1.4}details>div{margin-top:12px}
+      .temperature-editor,.extra-tools,.template-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+      .temperature-editor label,.template-tools label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px;min-width:0}
+      .temperature-input{width:100px}.template-tools select,.template-tools input,.extra-tools select{max-width:100%;min-width:0}
+      .manual{grid-column:1/-1}.edit-day{display:grid;grid-template-columns:105px minmax(0,1fr);gap:7px;padding:10px 0;border-bottom:1px solid var(--line)}
+      .edit-day h4{margin:6px 0 0;font-size:13px}.period{grid-column:2;display:flex;gap:7px;align-items:center;flex-wrap:wrap}.period input{width:110px}.empty,.add{grid-column:2}.empty,.to{color:var(--muted);font-size:12px}.add{justify-self:start;color:var(--teal)}.remove{color:var(--error)}
+      .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+      .template-banner{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:12px 0;margin-top:5px}.template-banner label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px}
+      @media(min-width:1500px){.hours,.chart-row{grid-template-columns:150px minmax(0,1fr) 135px;gap:13px}.track{height:50px}.chart-row{padding:10px 0}}
+      @media(max-width:850px){.hours,.chart-row{grid-template-columns:90px minmax(0,1fr) 85px;gap:7px}.day-name{font-size:12px}.day-status{font-size:11px}.extras{grid-template-columns:1fr}}
+      @media(max-width:600px){.week-card{padding:13px;border-radius:16px}.week-header{gap:12px;margin-bottom:15px;flex-direction:column}.tools{gap:5px}.tools .caption{width:100%}.tool{padding:7px 8px;font-size:11px;min-height:39px}.tool ha-icon{--mdc-icon-size:15px}.hours,.chart-row{grid-template-columns:34px minmax(0,1fr) 53px;gap:5px}.chart-row{padding:6px 0}.day-name{padding:4px 0;font-size:12px}.long-day{display:none}.short-day{display:block}.day-status{font-size:9px;padding:0}.track{height:34px;touch-action:pan-y}.bar{touch-action:pan-y}.bar-label{display:none}.legend{gap:7px 10px;font-size:10px}.hours{font-size:9px}.week-footer{flex-direction:column;align-items:stretch}.footer-actions button{flex:1}.edit-day{display:block}.period{flex-wrap:nowrap;margin:5px 0}.period label{min-width:0;flex:1}.period input{width:100%;min-width:0}.period .to{display:none}.add{margin-top:8px}.hint{font-size:12px}.temperature-editor label{flex:1 1 80px}}
+      @media(max-width:360px){.hours,.chart-row{grid-template-columns:24px minmax(0,1fr) 45px}.today-dot{width:4px;height:4px}.day-name{gap:2px}.tool{font-size:10px;padding:6px}}
+    `;
+  }
+
+  _render() {
+    if (!this.shadowRoot || !this._config || !this._hass || this._drag) return;
+    const root = this.shadowRoot;
+    root.querySelectorAll("details[data-extra]").forEach(el=>{
+      if (el.open) this._detailsOpen.add(el.dataset.extra); else this._detailsOpen.delete(el.dataset.extra);
+    });
+    const dark = this._hass.themes?.darkMode ?? (typeof window.matchMedia==="function" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const state = this._stateForWeek();
+    const shell = '<style>'+this._dashboardStyles()+'</style><div class="dashboard'+(dark?' dark':'')+'">';
+    const heading = '<div class="week-header"><div><h2>Wochenprogramm</h2><p class="subtitle">Zeitfenster im 15-Minuten-Raster bearbeiten</p></div><slot name="thermostat"></slot></div>';
+    if (!state) {
+      root.innerHTML=shell+'<section class="week-card">'+heading+'<p class="muted" role="status">Heizplan momentan nicht verfügbar.'+(this._hasUnsavedChanges()?' Der Entwurf bleibt erhalten.':'')+'</p></section></div>';
+      return;
+    }
+    const attrs = state.attributes;
+    const confirmed = this._syncDashboard(state);
+    const days = this._daysChanged();
+    const dirty = days.length>0 || (!!this._activeTemplate && this._templateNameDraft!==this._templateBaseName);
+    let valid=true;
+    try{this._validateDraft();}catch{valid=false;}
+    const disabled = this._busy ? " disabled" : "";
+    const format = v=>v==null?"":Number(v).toLocaleString("de-DE")+" °C";
+    const tools = [["move","cursor-move","Verschieben / Größe"],["comfort","pencil","Komfort "+format(attrs.comfort_temperature)],["reduced","eraser","Absenkung "+format(attrs.reduced_temperature)]];
+    const hint = this._drawPreset==="move"?"Block ziehen · linke oder rechte Kante greifen, um Anfang oder Ende zu ändern.":this._drawPreset==="comfort"?"Zeitbereich über einen oder mehrere Tage ziehen, um Komfortzeiten einzuzeichnen.":"Zeitbereich über einen oder mehrere Tage ziehen, um Komfortzeiten zu entfernen.";
+    const toolbar = '<div class="tools"><span class="caption">Bearbeiten:</span>'+tools.map(([key,icon,label])=>'<button class="tool'+(this._drawPreset===key?' selected':'')+'" data-action="preset-'+key+'" aria-pressed="'+(this._drawPreset===key)+'"'+disabled+'><ha-icon icon="mdi:'+icon+'"></ha-icon>'+this._escape(label)+'</button>').join("")+'</div><p class="hint">'+hint+'</p>';
+    const templateBanner = this._activeTemplate?'<div class="template-banner"><label>Vorlagenname<input data-template-name value="'+this._escape(this._templateNameDraft)+'" maxlength="39"'+disabled+'></label><p class="muted">Du bearbeitest eine Vorlage, nicht den aktiven Thermostat-Zeitplan.</p></div>':"";
+    const status = (this._error?'<p class="error" role="alert">'+this._escape(this._error)+'</p>':"")+(this._message?'<p class="status" role="status">'+this._escape(this._message)+'</p>':"");
+    const footer = '<div class="week-footer"><div><strong data-day-count>'+days.length+' '+(days.length===1?"Tag geändert":"Tage geändert")+'</strong><p class="muted">Änderungen werden erst beim Speichern übertragen.</p></div><div class="footer-actions">'+(dirty||this._activeTemplate?'<button data-action="cancel"'+disabled+'>Verwerfen'+(this._activeTemplate?" / Vorlage schließen":"")+'</button>':"")+'<button class="primary" data-action="save"'+(!dirty||!valid||this._busy?' disabled':'')+'>'+(this._busy?'Speichere …':this._activeTemplate?'Vorlage speichern':'Alle Änderungen speichern')+'</button></div></div>';
+    const open = key=>this._detailsOpen.has(key)?" open":"";
+    const tempInput = (key,value)=>'<input class="temperature-input" type="number" min="8" max="28" step="0.5" data-temperature="'+key+'" value="'+this._escape(this._temperatureEdits[key]??(value==null?"":Number(value).toFixed(1)))+'"'+disabled+'>';
+    const temperature = '<details class="extra-card" data-extra="temperature"'+open("temperature")+'><summary>Komfort- und Absenktemperatur</summary><div class="temperature-editor"><label>Komfort °C'+tempInput("comfort",attrs.comfort_temperature)+'</label><label>Absenkung °C'+tempInput("reduced",attrs.reduced_temperature)+'</label><button data-action="save-temperatures"'+disabled+'>Temperaturen speichern</button><button data-action="reset-temperatures"'+disabled+'>Verwerfen</button></div></details>';
+    const templateOptions=(attrs.weekly_templates||[]).filter(t=>t?.uid&&t.name&&Array.isArray(t.weekly_schedule)).map(t=>'<option value="'+this._escape(t.uid)+'">'+this._escape(t.name)+'</option>').join("");
+    const otherOptions=this._otherThermostatOptions();
+    const more = '<details class="extra-card" data-extra="more"'+open("more")+'><summary>Vorlagen, Kopieren und Backup</summary><div class="extra-tools"><button data-action="undo"'+(!this._undoStack.length||this._busy?" disabled":"")+'>↶ Rückgängig</button><button data-action="redo"'+(!this._redoStack.length||this._busy?" disabled":"")+'>↷ Wiederholen</button><button data-action="export-backup"'+disabled+'>Backup exportieren</button><button data-action="import-backup"'+disabled+'>Backup importieren</button></div><div class="template-tools"><label>Anderen Thermostat übernehmen<select data-copy-source'+disabled+'>'+(otherOptions||'<option value="">Keine weiteren Thermostate</option>')+'</select></label><button data-action="copy-schedule"'+(!otherOptions||this._busy?" disabled":"")+'>Übernehmen</button></div>'+(templateOptions?'<div class="template-tools"><label>FRITZ!Box-Zeitplanvorlage<select data-template-select'+disabled+'><option value="">Vorlage auswählen …</option>'+templateOptions+'</select></label><button data-action="edit-template"'+disabled+'>Vorlage bearbeiten</button></div>':'')+'</details>';
+    const manual='<details class="extra-card manual" data-extra="manual"'+open("manual")+'><summary>Uhrzeiten genau eingeben</summary><div class="editor">'+this._renderEditor()+'</div></details>';
+    root.innerHTML=shell+'<section class="week-card">'+heading+templateBanner+toolbar+this._chartDashboard(confirmed,attrs)+footer+status+'</section><div class="extras">'+temperature+more+manual+'</div></div>';
+    root.querySelectorAll("button[data-action]").forEach(button=>{
+      if(this._busy)button.disabled=true;
+      button.addEventListener("click",event=>this._handleAction(event.currentTarget));
+    });
+    root.querySelectorAll("input[data-field]").forEach(input=>{
+      input.disabled=this._busy;
+      input.addEventListener("change",event=>this._handleTimeChange(event.currentTarget));
+    });
+    root.querySelectorAll("input[data-temperature]").forEach(input=>input.addEventListener("input",()=>{this._temperatureEdits[input.dataset.temperature]=input.value;}));
+    root.querySelector("[data-template-name]")?.addEventListener("input",event=>{
+      this._templateNameDraft=event.currentTarget.value;
+      const save=root.querySelector("[data-action=save]");
+      if(save)save.disabled=this._busy||!valid||!(this._daysChanged().length||this._templateNameDraft!==this._templateBaseName);
+    });
+    root.querySelectorAll(".bar.draggable").forEach(bar=>bar.addEventListener("pointerdown",event=>this._beginDrag(event)));
+    root.querySelectorAll(".track").forEach(track=>track.addEventListener("pointerdown",event=>this._beginDraw(event)));
+    root.querySelectorAll(".day-copy-source").forEach(handle=>handle.addEventListener("pointerdown",event=>this._beginCopyDay(event)));
+  }
+
+  async _handleAction(button) {
+    if (this._busy || !this._stateForWeek()) return;
+    const action=button.dataset.action;
+    if(action==="edit-template" && (this._daysChanged().length ||
+      (this._activeTemplate && this._templateNameDraft!==this._templateBaseName))){
+      this._error="Bitte den aktuellen Wochenentwurf zuerst speichern oder verwerfen.";
+      this._render();return;
+    }
+    if(action==="save" && !this._daysChanged().length &&
+      !(this._activeTemplate && this._templateNameDraft!==this._templateBaseName)) return;
+    if(action==="save" && !this._activeTemplate) {
+      const current=this._makeDraft(this._scheduleFromState(this._stateForWeek()));
+      if(JSON.stringify(current)!==JSON.stringify(this._baseline)){
+        this._error="Der gespeicherte Wochenplan wurde zwischenzeitlich geändert. Bitte den Entwurf verwerfen und neu bearbeiten.";
+        this._render();return;
+      }
+    }
+    if(action==="cancel") {
+      this._baseline=null;
+      this._baselineKey="";
+      this._drawPreset="move";
+    }
+    if(action==="reset-temperatures"){ this._temperatureEdits={};this._render();return; }
+    if(action==="save-temperatures") {
+      const inputs=[...this.shadowRoot.querySelectorAll("input[data-temperature]")];
+      if(inputs.some(input=>input.value.trim()==="")){
+        this._error="Bitte beide Temperaturen eingeben.";
+        this._render();return;
+      }
+    }
+    await super._handleAction(button);
+    if(action==="save-temperatures" && !this._error){this._temperatureEdits={};this._render();}
+    else if(action==="save-temperatures" && this._error)this._render();
+  }
+}
+
+if (!customElements.get("fritzbox-thermostat-fixed-week-card")) {
+  customElements.define("fritzbox-thermostat-fixed-week-card",FritzboxFixedWeekCard);
+}
+
 // Fixed Home Assistant sidebar page. The Lovelace card remains unchanged for
 // existing dashboards; the page reuses the same editor with a wider layout.
 class FritzboxThermostatSchedulePanel extends HTMLElement {
@@ -1355,7 +1603,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this._render();
     if (this._clockTimer == null) {
       this._clockTimer = setInterval(() => {
-        if (!this._card || !this._hass) return;
+        if (!this._card || !this._hass || this._select?.matches(":focus")) return;
         const now = this._card._dashboardNow();
         const key = now.day + ":" + now.minute;
         if (key !== this._clockKey) {
@@ -1404,7 +1652,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
 
   _selectEntity(entity) {
     if (entity === this._entity) return;
-    if (this._card?._busy || this._card?._editing || this._card?._drag) {
+    if (this._card?._busy || this._card?._hasUnsavedChanges?.() || this._card?._drag) {
       this._message.textContent = "Bitte die aktuelle Bearbeitung erst speichern oder abbrechen.";
       this._select.value = this._entity;
       return;
@@ -1425,26 +1673,29 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
         .page{min-height:100%;padding:clamp(12px,2.5vw,34px);background:#f4f6f8;color:#172a38;--line:#e1e8ec;--surface:#fff;--muted:#607482;--brand:#087f72}
         .page.dark{background:#101a21;color:#edf5f6;--line:#354953;--surface:#18252e;--muted:#a3b8c2;--brand:#65d9bf;color-scheme:dark}
         .shell{max-width:1800px;margin:auto}
-        header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
-        .brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:17px}
+        header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+        .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px}
         button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:11px;min-height:42px}
-        button{display:grid;place-items:center;width:42px;padding:0;cursor:pointer}
+        button{display:grid;place-items:center;width:37px;min-height:37px;padding:0;cursor:pointer}
         button ha-icon{--mdc-icon-size:24px;color:var(--brand)}
-        select{padding:9px 13px;width:min(310px,100%);min-width:0}
-        label{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+        select{padding:10px 14px;width:min(300px,100%);min-width:0;font-weight:650;color:var(--ink,#172a38);background:var(--surface);border-color:var(--line)}
+        label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;flex-wrap:wrap;max-width:100%}.page.dark label select{color:#edf5f6}
         button:focus-visible,select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
         #message{font-size:13px;color:var(--muted);margin:0 0 12px}
         #message:empty{display:none}
         #empty{padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:20px;color:var(--muted)}
         [hidden]{display:none!important}
         @media(max-width:600px){header{align-items:flex-start;flex-direction:column}.brand{font-size:15px}label,select{width:100%}}
-      </style><main class="page"><div class="shell"><header><div class="brand"><button aria-label="Home Assistant Menü öffnen" title="Home Assistant Menü öffnen"><ha-icon icon="mdi:menu"></ha-icon></button><span>FRITZ!Box Wochenprogramm</span></div><label>Thermostat<select aria-label="Thermostat auswählen"></select></label></header><p id="message" role="status"></p><div id="empty" hidden>Keine FRITZ!Box-Heizplan-Entitäten gefunden. Prüfe, ob die Thermostat-Scheduler-Integration eingerichtet und verbunden ist.</div><div id="card"></div></div></main>`;
+      </style><main class="page"><div class="shell"><header><div class="brand"><button aria-label="Home Assistant Menü öffnen" title="Home Assistant Menü öffnen"><ha-icon icon="mdi:menu"></ha-icon></button><span>FRITZ!Box Thermostat Scheduler</span></div><label>Thermostat<select aria-label="Thermostat auswählen"></select></label></header><p id="message" role="status"></p><div id="empty" hidden>Keine FRITZ!Box-Heizplan-Entitäten gefunden. Prüfe, ob die Thermostat-Scheduler-Integration eingerichtet und verbunden ist.</div><div id="card"></div></div></main>`;
       this._page = this.shadowRoot.querySelector(".page");
       this._select = this.shadowRoot.querySelector("select");
+      this._thermostatLabel = this._select.closest("label");
+      this._thermostatLabel.slot = "thermostat";
       this._message = this.shadowRoot.querySelector("#message");
       this._empty = this.shadowRoot.querySelector("#empty");
       this._container = this.shadowRoot.querySelector("#card");
       this._select.addEventListener("change", () => this._selectEntity(this._select.value));
+      this._select.addEventListener("blur", () => this._render());
       this.shadowRoot.querySelector("button").addEventListener("click", () => {
         this.dispatchEvent(new Event("hass-toggle-menu",{bubbles:true,composed:true}));
       });
@@ -1457,7 +1708,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
       options.push({id:this._entity,name:this._entity,available:false});
     }
     const signature = JSON.stringify(options);
-    if (this._optionsSignature !== signature && this.shadowRoot.activeElement !== this._select) {
+    if (this._optionsSignature !== signature && !this._select.matches(":focus")) {
       this._select.replaceChildren();
       if (!this._entity) {
         const placeholder = document.createElement("option");
@@ -1479,16 +1730,19 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this._empty.hidden = !!this._entity;
     if (!this._entity) return;
     if (!this._card || this._cardEntity !== this._entity) {
-      const card = document.createElement("fritzbox-thermostat-schedule-card");
+      const card = document.createElement("fritzbox-thermostat-fixed-week-card");
       card.setConfig({entity:this._entity,dashboard:true});
+      card.append(this._thermostatLabel);
       this._container.replaceChildren(card);
       this._card = card;
       this._cardEntity = this._entity;
     }
-    this._card.hass = this._hass;
+    // Avoid replacing the slot or underlying card while the native thermostat
+    // selector is focused; the blur handler picks up the newest state.
+    if (!this._select.matches(":focus") || !this._card._hass) this._card.hass = this._hass;
   }
 }
 
-if (!customElements.get("fritzbox-thermostat-schedule-panel")) {
-  customElements.define("fritzbox-thermostat-schedule-panel", FritzboxThermostatSchedulePanel);
+if (!customElements.get("fritzbox-thermostat-fixed-week-panel")) {
+  customElements.define("fritzbox-thermostat-fixed-week-panel", FritzboxThermostatSchedulePanel);
 }

@@ -13,13 +13,15 @@ const sourcePath = path.join(
   "thermostat-schedule-card.js"
 );
 const source = fs.readFileSync(sourcePath, "utf8") +
-  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel;";
+  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard;";
 
+const oldLovelaceCard = class OldLovelaceCard {};
+const registered = new Map([["fritzbox-thermostat-schedule-card",oldLovelaceCard]]);
 const sandbox = {
   HTMLElement: class HTMLElement {},
   customElements: {
-    get: () => undefined,
-    define: () => undefined
+    get: name => registered.get(name),
+    define: (name,ctor) => registered.set(name,ctor)
   },
   window: { customCards: [] }
 };
@@ -253,4 +255,85 @@ test("dashboard keeps the existing 15-minute format and exposes 24:00", () => {
   const card=createCard([[{start:0,end:1440}],[],[],[],[],[],[]]);
   assert.doesNotThrow(()=>card._validateDraft());
   assert.equal(card._formatTime(1440,true),"24:00");
+});
+
+
+function fixedCard() {
+  const FixedWeek=sandbox.__FixedWeekForTests;
+  const card=Object.create(FixedWeek.prototype);
+  card._config={entity:"sensor.thermostat",dashboard:true};
+  card._hass={states:{"sensor.thermostat":{state:"Wohnzimmer",attributes:{
+    unit_uid:"100",weekly_schedule:[{time:480,preset:"comfort"},{time:600,preset:"reduced"}],
+    comfort_temperature:22,reduced_temperature:18,weekly_templates:[]
+  }}},themes:{darkMode:false}};
+  card._draft=null;card._baseline=null;card._baselineKey="";
+  card._temperatureEdits={};card._detailsOpen=new Set();card._undoStack=[];card._redoStack=[];
+  card._drawPreset="move";card._busy=false;
+  card._dashboardNow=()=>({day:0,minute:540});
+  card.shadowRoot={markup:"",querySelectorAll:()=>[],querySelector:()=>null,set innerHTML(value){this.markup=value}};
+  return card;
+}
+
+test("fixed card and panel have independent tags even if old Lovelace card owns its tag",()=>{
+  assert.equal(registered.get("fritzbox-thermostat-schedule-card"),oldLovelaceCard);
+  assert.equal(registered.get("fritzbox-thermostat-fixed-week-card"),sandbox.__FixedWeekForTests);
+  assert.equal(registered.get("fritzbox-thermostat-fixed-week-panel"),sandbox.__SchedulePanelForTests);
+  assert.match(source,/document\.createElement\("fritzbox-thermostat-fixed-week-card"\)/);
+});
+
+test("fixed dashboard renders the editing toolbar and disabled save immediately in its own teal design",()=>{
+  const card=fixedCard();
+  card._render();
+  const markup=card.shadowRoot.markup;
+  assert.match(markup,/<h2>Wochenprogramm<\/h2>/);
+  assert.match(markup,/data-action="preset-move" aria-pressed="true"/);
+  assert.match(markup,/data-action="preset-comfort"/);
+  assert.match(markup,/data-action="preset-reduced"/);
+  assert.match(markup,/data-action="save" disabled>Alle Änderungen speichern/);
+  assert.match(markup,/0 Tage geändert/);
+  assert.match(markup,/Jetzt aktiv/);
+  assert.match(markup,/class="bar draggable active"/);
+  assert.match(markup,/<slot name="thermostat">/);
+  assert.doesNotMatch(markup,/Zeiten bearbeiten<\/button>/);
+  assert.equal((markup.match(/data-day-row=/g)||[]).length,7);
+  card._hass.themes.darkMode=true;card._render();
+  assert.match(card.shadowRoot.markup,/<div class="dashboard dark">/);
+});
+
+test("fixed dashboard preserves dirty draft through live updates and writes only on explicit save",async()=>{
+  const card=fixedCard();card._render();
+  const calls=[];
+  card._hass.callService=async(domain,service,data)=>{
+    calls.push({domain,service,data:toPlain(data)});
+    card._hass.states["sensor.thermostat"].attributes.weekly_schedule=data.entries.map(e=>({time:e.time,preset:e.temperaturePreset}));
+  };
+  card._recordUndo();card._draft[0][0].end=630;
+  card._render();
+  assert.equal(calls.length,0);
+  assert.deepEqual(toPlain(card._daysChanged()),[0]);
+  assert.match(card.shadowRoot.markup,/1 Tag geändert/);
+  assert.match(card.shadowRoot.markup,/data-action="save">Alle Änderungen speichern/);
+  assert.match(card.shadowRoot.markup,/class="bar draggable draft"/);
+  card._hass.states["sensor.unrelated"]={state:"on"};card._render();
+  assert.equal(card._draft[0][0].end,630);
+  await card._handleAction({dataset:{action:"save"}});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].service,"set_weekly_schedule");
+  assert.equal(calls[0].data.unit_uid,"100");
+  assert.deepEqual(calls[0].data.entries,[{time:480,temperaturePreset:"comfort"},{time:630,temperaturePreset:"reduced"}]);
+  assert.deepEqual(toPlain(card._daysChanged()),[]);
+  assert.match(card.shadowRoot.markup,/data-action="save" disabled/);
+});
+
+test("external schedule changes are not silently overwritten by an existing draft",async()=>{
+  const card=fixedCard();card._render();
+  card._draft[0][0].end=630;
+  card._hass.states["sensor.thermostat"].attributes.weekly_schedule=[{time:480,preset:"comfort"},{time:660,preset:"reduced"}];
+  card._hass.callService=()=>{throw new Error("Must not write")};
+  await card._handleAction({dataset:{action:"save"}});
+  assert.match(card._error,/zwischenzeitlich geändert/);
+  assert.equal(card._draft[0][0].end,630);
+  await card._handleAction({dataset:{action:"cancel"}});
+  assert.equal(card._draft[0][0].end,660);
+  assert.equal(card._hasUnsavedChanges(),false);
 });
