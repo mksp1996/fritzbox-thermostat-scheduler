@@ -5,6 +5,10 @@ const WEEK_MINUTES = 7 * DAY_MINUTES;
 
 // Only HA states belonging to the official fritzbox integration are mapped
 // by the backend registry lookup. Missing/disabled entities remain unknown.
+function thermostatDisplayName(value) {
+  return String(value || "").replace(/(?:[\s_-]+)heizplan\s*$/i, "").trim();
+}
+
 function officialAttributes(hass, attrs) {
   const links=attrs.official_entities || {};
   const raw=key=>hass?.states?.[links[key]];
@@ -466,7 +470,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     var attributes = officialAttributes(this._hass,state.attributes || {});
     var schedule = this._scheduleFromState(state);
     var source = this._draft || this._makeDraft(schedule);
-    var name = this._config.name || attributes.friendly_name || state.state || "Thermostat";
+    var name = this._config.name || attributes.official_name || thermostatDisplayName(attributes.unit_name || attributes.friendly_name || state.state) || "Thermostat";
     var comfort = attributes.comfort_temperature;
     var reduced = attributes.reduced_temperature;
     var weeklyTemplates = Array.isArray(attributes.weekly_templates)
@@ -1760,7 +1764,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
         Array.isArray(attr.weekly_schedule) && Object.hasOwn(attr,"weekly_templates");
     }).map(([id,state]) => ({
       id,
-      name: this._hass.states[state.attributes.official_entities?.climate]?.attributes?.friendly_name || state.attributes.unit_name || state.attributes.friendly_name || state.state || id,
+      name: thermostatDisplayName(this._hass.states[state.attributes.official_entities?.climate]?.attributes?.friendly_name) || thermostatDisplayName(state.attributes.unit_name || state.attributes.friendly_name || state.state || id),
       available: !["unknown","unavailable"].includes(state.state)
     })).sort((a,b) => a.name.localeCompare(b.name,"de") || a.id.localeCompare(b.id));
   }
@@ -1769,7 +1773,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     const attrs=officialAttributes(this._hass,this._hass.states[item.id]?.attributes || {});
     const live=attrs.connected===true;
     const plan=item.available ? dashboardPlan(attrs.weekly_schedule,attrs.timer_mode,now) : dashboardPlan(null,null,now);
-    return {...item,name:attrs.official_name||item.name,attrs,live,plan,status:dashboardStatus(attrs,item.available,plan)};
+    return {...item,name:thermostatDisplayName(attrs.official_name)||item.name,attrs,live,plan,status:dashboardStatus(attrs,item.available,plan)};
   }
 
   _guardNavigation() {
@@ -2056,7 +2060,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this._body.hidden=week||!options.length;
     this._thermostatLabel.hidden=!week;
     if (week && this._entity && (!this._card || this._cardEntity !== this._entity)) {
-      const card = document.createElement("fritzbox-thermostat-official-week-card");
+      const card = document.createElement("fritzbox-thermostat-mapped-week-card");
       card.setConfig({entity:this._entity,dashboard:true});
       card.append(this._thermostatLabel);
       this._container.replaceChildren(card);
@@ -2086,4 +2090,10 @@ if (!customElements.get("fritzbox-thermostat-official-week-card")) {
 }
 if (!customElements.get("fritzbox-thermostat-official-panel")) {
   customElements.define("fritzbox-thermostat-official-panel",class extends FritzboxThermostatSchedulePanel {});
+}
+if (!customElements.get("fritzbox-thermostat-mapped-panel")) {
+  customElements.define("fritzbox-thermostat-mapped-panel",class extends FritzboxThermostatSchedulePanel {});
+}
+if (!customElements.get("fritzbox-thermostat-mapped-week-card")) {
+  customElements.define("fritzbox-thermostat-mapped-week-card",class extends FritzboxFixedWeekCard {});
 }

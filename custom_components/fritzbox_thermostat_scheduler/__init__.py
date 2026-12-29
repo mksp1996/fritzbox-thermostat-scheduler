@@ -65,6 +65,11 @@ def _unit_data(raw, detail=None, config=None):
             "preset": preset,
         })
     merged = {**raw, **detail}
+    for key in ("name", "ain", "AIN", "deviceUid", "isGroupUnit"):
+        if merged.get(key) is None and config.get(key) is not None:
+            merged[key] = config[key]
+    if not merged.get("name") and (raw.get("name") or config.get("name")):
+        merged["name"] = raw.get("name") or config.get("name")
     return {
         **merged,
         "uid": uid,

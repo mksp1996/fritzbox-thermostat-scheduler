@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.15.1`
+**Version:** `0.15.2`
 
 ## Funktionen
 
@@ -73,7 +73,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.15.1
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.15.2
       type: module
 ```
 
@@ -87,7 +87,7 @@ Home Assistant neu starten.
 
 ## Offizielle FRITZ!SmartHome-Integration als Datenquelle
 
-Ab 0.15.1 stammen Ist-/Solltemperatur, Batteriestand, Sondermodi, Komfort-/Eco-Presets und nächste Schaltzeit aus den Entitäten der offiziellen [FRITZ!SmartHome-Integration](https://www.home-assistant.io/integrations/fritzbox/). Die Zuordnung erfolgt anhand der AIN im HA-Entitätsregister (Integration `fritzbox`), nicht anhand des Namens. Nicht zuordenbare Gruppen, deaktivierte oder nicht verfügbare Entitäten werden nicht durch REST-Messwerte ersetzt. Bei fehlenden Werten die zugehörigen Diagnose-Sensoren in Home Assistant aktivieren.
+Ab 0.15.2 stammen Ist-/Solltemperatur, Batteriestand, Sondermodi, Komfort-/Eco-Presets und nächste Schaltzeit aus den Entitäten der offiziellen [FRITZ!SmartHome-Integration](https://www.home-assistant.io/integrations/fritzbox/). Die Zuordnung bevorzugt die AIN im HA-Entitätsregister (Integration `fritzbox`); wenn diese nicht übereinstimmt, wird ein eindeutiger vollständiger offizieller Geräte- oder Entitätsname ohne den Zusatz „Heizplan“ gesucht. Mehrdeutige Treffer werden abgelehnt. Nicht zuordenbare Gruppen, deaktivierte oder nicht verfügbare Entitäten werden nicht durch REST-Messwerte ersetzt. Bei fehlenden Werten die zugehörigen Diagnose-Sensoren in Home Assistant aktivieren.
 
 Die eigenen Wochenzeitprogramme und Zeitplanvorlagen bleiben erhalten. Für die dauerhafte Änderung der Komfort-/Absenk-Presets bleiben die bisherigen Number-Entitäten als Schreibschnittstelle bestehen: Die offizielle Integration bietet nur lesbare Preset-Temperaturen und das Aktivieren eines Preset-Modus. Die eigenen Number-Entitäten lesen ihren Zustand aus den offiziellen Sensoren. Direkte REST-Rücklesevorgänge erfolgen ausschließlich zur Verifikation von Schreibvorgängen. Die zusätzlichen Temperatur-Sensoren aus 0.15.0 werden nicht weiter erstellt; vorhandene alte Registry-Einträge oder Historien werden nicht gelöscht.
 

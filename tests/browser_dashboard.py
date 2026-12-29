@@ -9,16 +9,18 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.set_content("<style>body{margin:0}fritzbox-thermostat-official-panel{height:100vh}</style>")
+    page.set_content("<style>body{margin:0}fritzbox-thermostat-mapped-panel{height:100vh}</style>")
     page.evaluate("""() => {
       // Simulate older components having cached their names.
       customElements.define("fritzbox-thermostat-schedule-card",class extends HTMLElement {});
       customElements.define("fritzbox-thermostat-fixed-week-card",class extends HTMLElement {});
       customElements.define("fritzbox-thermostat-fixed-week-panel",class extends HTMLElement {});
+      customElements.define("fritzbox-thermostat-official-panel",class extends HTMLElement {});
+      customElements.define("fritzbox-thermostat-official-week-card",class extends HTMLElement {});
     }""")
     page.add_script_tag(path=str(SOURCE), type="module")
     page.evaluate("""async () => {
-      await customElements.whenDefined("fritzbox-thermostat-official-panel");
+      await customElements.whenDefined("fritzbox-thermostat-mapped-panel");
       const schedule=Array.from({length:7},(_,d)=>[
         {time:d*1440+480,preset:"comfort"},{time:d*1440+1380,preset:"reduced"}
       ]).flat();
@@ -28,12 +30,12 @@ with sync_playwright() as playwright:
         comfort_temperature:22,reduced_temperature:18,current_temperature:21.4,set_point_temperature:22,
         battery_percent:99,connected:true,official_entities:{climate:"climate."+uid,temperature:"sensor."+uid+"_temp",comfort:"sensor."+uid+"_comfort",reduced:"sensor."+uid+"_eco",battery:"sensor."+uid+"_battery"},...extra}});
       window.model={states:{
-        "sensor.living":make("Wohnzimmer","A",{}),
+        "sensor.living":make("Wohnzimmer Heizplan","A",{}),
         "sensor.bed":make("Schlafzimmer","B",{current_temperature:18.2,set_point_temperature:18,battery_percent:17}),
-        "sensor.bath":make("Badezimmer","C",{current_temperature:null,set_point_temperature:null,connected:false}),
+        "sensor.bath":make("Badezimmer Heizplan","C",{current_temperature:null,set_point_temperature:null,connected:false}),
         "sensor.target":{state:"22",attributes:{unit_uid:"A",temperature_kind:"set_point_temperature"}},
         "sensor.current":{state:"21.4",attributes:{unit_uid:"A",temperature_kind:"current_temperature"}}
-        ,"climate.A":{state:"heat",attributes:{current_temperature:21.4,temperature:22}},
+        ,"climate.A":{state:"heat",attributes:{current_temperature:21.4,temperature:22,friendly_name:"Wohnzimmer"}},
         "climate.B":{state:"heat",attributes:{current_temperature:18.2,temperature:18}},
         "climate.C":{state:"unavailable",attributes:{}},
         "sensor.A_temp":{state:"21.4",attributes:{}},
@@ -44,12 +46,14 @@ with sync_playwright() as playwright:
       },config:{time_zone:"Europe/Berlin"},themes:{darkMode:false},callService:async(...args)=>window.writes.push(args)};
       window.writes=[];window.historyEntity=null;
       document.addEventListener("hass-more-info", e=>window.historyEntity=e.detail.entityId);
-      const panel=document.createElement("fritzbox-thermostat-official-panel");
+      const panel=document.createElement("fritzbox-thermostat-mapped-panel");
       document.body.append(panel);panel.hass=window.model;window.panel=panel;
     }""")
     expect(page.get_by_role("heading", name="Raumübersicht")).to_be_visible()
     expect(page.locator(".room-card")).to_have_count(3)
     expect(page.get_by_text("21,4 °C", exact=True)).to_be_visible()
+    expect(page.locator(".room-card").filter(has_text="Wohnzimmer")).not_to_contain_text("Wohnzimmer Heizplan")
+    expect(page.locator(".room-card").filter(has_text="Badezimmer")).not_to_contain_text("Badezimmer Heizplan")
     expect(page.get_by_text("Nicht verbunden", exact=True)).to_be_visible()
     page.locator('[data-open-week="sensor.living"]').click()
     expect(page.get_by_role("heading", name="Wochenprogramm")).to_be_visible()

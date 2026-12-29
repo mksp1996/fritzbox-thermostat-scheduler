@@ -278,7 +278,7 @@ test("fixed card and panel have independent tags even if old Lovelace card owns 
   assert.equal(registered.get("fritzbox-thermostat-schedule-card"),oldLovelaceCard);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-card"),sandbox.__FixedWeekForTests);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-panel"),sandbox.__SchedulePanelForTests);
-  assert.match(source,/document\.createElement\("fritzbox-thermostat-official-week-card"\)/);
+  assert.match(source,/document\.createElement\("fritzbox-thermostat-mapped-week-card"\)/);
   assert.ok(registered.get("fritzbox-thermostat-heating-panel").prototype instanceof sandbox.__SchedulePanelForTests);
   assert.ok(registered.get("fritzbox-thermostat-heating-week-card").prototype instanceof sandbox.__FixedWeekForTests);
 });
@@ -415,4 +415,18 @@ test("only mapped official entity states supply live values and temperatures",()
   assert.equal(value.comfort_temperature,22.5);assert.equal(value.reduced_temperature,null);
   assert.equal(value.next_change_time,1893492000);
   assert.equal(sandbox.__officialAttributes({states},{current_temperature:99}).current_temperature,null);
+});
+
+test("dashboard removes only a trailing Heizplan suffix and prefers official names",()=>{
+  const panel=Object.create(sandbox.__SchedulePanelForTests.prototype);
+  panel._hass={states:{
+    "sensor.living":{state:"Heizung 1 Wohnzimmer Heizplan",attributes:{unit_name:"Heizung 1 Wohnzimmer Heizplan",unit_uid:"A",weekly_schedule:[],weekly_templates:[],official_entities:{climate:"climate.living"}}},
+    "sensor.bath":{state:"Heizung Bad Heizplan",attributes:{unit_name:"Heizung Bad Heizplan",unit_uid:"B",weekly_schedule:[],weekly_templates:[]}},
+    "climate.living":{state:"heat",attributes:{friendly_name:"Heizung 1 Wohnzimmer",current_temperature:20,temperature:21}}
+  }};
+  const results=panel._availableSchedules();
+  assert.equal(results.find(r=>r.id==="sensor.living").name,"Heizung 1 Wohnzimmer");
+  assert.equal(results.find(r=>r.id==="sensor.bath").name,"Heizung Bad");
+  const room=panel._room(results.find(r=>r.id==="sensor.living"),{day:0,minute:500});
+  assert.equal(room.live,true);assert.equal(room.attrs.current_temperature,20);
 });
