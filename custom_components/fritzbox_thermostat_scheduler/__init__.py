@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import FritzSmartHomeApi
 from .const import DOMAIN, CONF_HOST, CONF_USERNAME, CONF_PASSWORD, SCAN_INTERVAL
 from .frontend import async_register_frontend
+from .telemetry import device_index, live_telemetry, temperature, thermostat_interface
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.TEXT, Platform.NUMBER]
@@ -38,26 +39,16 @@ def _find_timer(obj):
     return {}
 
 
-def _find_thermostat_interface(*objects):
-    for obj in objects:
-        if not isinstance(obj, dict):
-            continue
-        interfaces = obj.get("interfaces") or {}
-        if isinstance(interfaces, dict) and isinstance(interfaces.get("thermostatInterface"), dict):
-            return interfaces["thermostatInterface"]
-    return {}
-
-
 def _temp(interface, key):
-    value = (interface.get(key) or {}).get("celsius")
-    return float(value) if value is not None else None
+    return temperature(interface.get(key))
 
 
-def _unit_data(raw, detail=None, config=None):
+def _unit_data(raw, detail=None, config=None, devices=None):
     detail = detail or {}
     config = config or {}
     uid = str(raw.get("UID") or raw.get("unitUid") or detail.get("UID") or "")
-    thermostat = _find_thermostat_interface(raw, detail, config)
+    thermostat = thermostat_interface(raw, detail, config)
+    live = live_telemetry(raw, detail, devices or ({}, {}))
     timer = _find_timer(detail) or _find_timer(config) or _find_timer(raw)
     timer_mode = str(
         timer.get("timerMode") or ("weekly" if timer.get("weekly") else "disabled")
@@ -86,7 +77,7 @@ def _unit_data(raw, detail=None, config=None):
         "weekly_entries": sorted(entries, key=lambda item: item["time"]),
         "timer": timer,
         "timer_mode": timer_mode,
-        "set_point_temperature": _temp(thermostat, "setPointTemperature"),
+        **live,
         "comfort_temperature": _temp(thermostat, "comfortTemperature"),
         "reduced_temperature": _temp(thermostat, "reducedTemperature"),
         "thermostat_interface": thermostat,
@@ -115,6 +106,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def update_data():
         try:
             overview = await api.async_overview()
+            devices = device_index(overview.get("devices", []))
             result = {}
             template_map = {}
             # FRITZ!Box exposes templates through a dedicated overview endpoint,
@@ -222,7 +214,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 # from the overview collection. Configuration is fetched as a fallback.
                 detail = await api.async_get_unit_overview(uid)
                 config = await api.async_get_unit_config(uid)
-                unit = _unit_data(raw, detail, config)
+                unit = _unit_data(raw, detail, config, devices)
                 unit["weekly_templates"] = template_map.get(
                     uid.strip().casefold(), []
                 )

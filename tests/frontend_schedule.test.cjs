@@ -13,7 +13,7 @@ const sourcePath = path.join(
   "thermostat-schedule-card.js"
 );
 const source = fs.readFileSync(sourcePath, "utf8") +
-  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard;";
+  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard; globalThis.__dashboardPlan = dashboardPlan; globalThis.__dashboardStatus = dashboardStatus;";
 
 const oldLovelaceCard = class OldLovelaceCard {};
 const registered = new Map([["fritzbox-thermostat-schedule-card",oldLovelaceCard]]);
@@ -278,7 +278,9 @@ test("fixed card and panel have independent tags even if old Lovelace card owns 
   assert.equal(registered.get("fritzbox-thermostat-schedule-card"),oldLovelaceCard);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-card"),sandbox.__FixedWeekForTests);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-panel"),sandbox.__SchedulePanelForTests);
-  assert.match(source,/document\.createElement\("fritzbox-thermostat-fixed-week-card"\)/);
+  assert.match(source,/document\.createElement\("fritzbox-thermostat-heating-week-card"\)/);
+  assert.ok(registered.get("fritzbox-thermostat-heating-panel").prototype instanceof sandbox.__SchedulePanelForTests);
+  assert.ok(registered.get("fritzbox-thermostat-heating-week-card").prototype instanceof sandbox.__FixedWeekForTests);
 });
 
 test("fixed dashboard renders the editing toolbar and disabled save immediately in its own teal design",()=>{
@@ -336,4 +338,69 @@ test("external schedule changes are not silently overwritten by an existing draf
   await card._handleAction({dataset:{action:"cancel"}});
   assert.equal(card._draft[0][0].end,660);
   assert.equal(card._hasUnsavedChanges(),false);
+});
+
+test("dashboard plan handles the Sunday-to-Monday boundary and the next switch",()=>{
+  const plan=sandbox.__dashboardPlan([{time:6*1440+1320,preset:"comfort"},{time:360,preset:"reduced"}],"weekly",{day:0,minute:180});
+  assert.equal(plan.active,"comfort");
+  assert.equal(plan.next.time,360);
+  assert.equal(plan.days[0].minutes,360);
+  assert.equal(plan.days[6].minutes,120);
+  assert.equal(plan.days.reduce((sum,d)=>sum+d.minutes,0),480);
+});
+test("constant comfort and disabled, invalid or unknown plans are distinguished",()=>{
+  const all=sandbox.__dashboardPlan([{time:0,preset:"comfort"}],"weekly",{day:4,minute:0});
+  assert.equal(all.days.reduce((sum,d)=>sum+d.minutes,0),10080);
+  assert.equal(all.next,null);
+  assert.equal(sandbox.__dashboardPlan([],"disabled",{day:0,minute:0}).mode,"disabled");
+  assert.equal(sandbox.__dashboardPlan([],"weekly",{day:0,minute:0}).mode,"unknown");
+  assert.equal(sandbox.__dashboardPlan([{time:0,preset:"wrong"}],"weekly",{day:0,minute:0}).days,null);
+});
+test("actual modes and connectivity take precedence over a planned comfort window",()=>{
+  const plan={active:"comfort",mode:"weekly"};
+  assert.equal(sandbox.__dashboardStatus({connected:false},true,plan).text,"Nicht verbunden");
+  assert.equal(sandbox.__dashboardStatus({window_open_active:true},true,plan).text,"Fenster-offen-Modus");
+  assert.equal(sandbox.__dashboardStatus({},true,plan).text,"Komfort laut Plan");
+  assert.equal(sandbox.__dashboardStatus({},false,plan).text,"Nicht verfügbar");
+});
+test("navigation safeguards block switching when a draft or a write is in progress",()=>{
+  const panel=Object.create(sandbox.__SchedulePanelForTests.prototype);
+  panel._view="week";panel._message={};panel._entity="sensor.room";panel._select={};
+  panel._card={_hasUnsavedChanges:()=>true};
+  panel._render=()=>{throw new Error("Must not navigate")};
+  panel._setView("overview");
+  assert.equal(panel._view,"week");
+  assert.match(panel._message.textContent,/speichern oder abbrechen/);
+  panel._card={_busy:true};
+  assert.equal(panel._guardNavigation(),false);
+});
+test("overview suppresses unavailable temperatures, avoids template double count, escapes names",()=>{
+  const panel=Object.create(sandbox.__SchedulePanelForTests.prototype);
+  panel._now=()=>({day:0,minute:540});
+  const template={uid:"a",name:"Winter <script>",weekly_schedule:[{time:0,preset:"comfort"}],timer_mode:"weekly"};
+  const attrs={unit_uid:"a",unit_name:"Room <script>",timer_mode:"weekly",weekly_schedule:[{time:480,preset:"comfort"},{time:600,preset:"reduced"}],weekly_templates:[template],current_temperature:20,set_point_temperature:22,battery_percent:15};
+  panel._hass={states:{"sensor.a":{attributes:attrs,state:"Room"},"sensor.b":{attributes:{...attrs,unit_uid:"b",unit_name:"Other",connected:false},state:"Other"}}};
+  const rooms=panel._availableSchedules().map(r=>panel._room(r));
+  const html=panel._overview(rooms);
+  assert.match(html,/Room &lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>/);
+  assert.equal((html.match(/20,0 °C/g)||[]).length,1);
+  assert.match(html,/15 %/);
+  assert.equal((panel._profiles(rooms).match(/data-template="a"/g)||[]).length,1);
+  assert.match(panel._statistics(rooms),/Planstatistik, keine gemessene Heizdauer/);
+});
+test("template updates are not overwritten after an external edit",async()=>{
+  const card=fixedCard();
+  const original=[{time:480,preset:"comfort"},{time:600,preset:"reduced"}];
+  card._activeTemplate={uid:"winter",name:"Winter",timer_mode:"weekly"};
+  card._templateNameDraft="Winter";
+  card._draft=card._makeDraft(original);
+  card._hass.states["sensor.thermostat"].attributes.weekly_templates=[{uid:"winter",name:"Winter",timer_mode:"weekly",weekly_schedule:original}];
+  card._render();
+  card._draft[0][0].end=630;
+  card._hass.states["sensor.thermostat"].attributes.weekly_templates[0].name="Sommer";
+  card._hass.callService=()=>{throw new Error("Must not write")};
+  await card._handleAction({dataset:{action:"save"}});
+  assert.match(card._error,/zwischenzeitlich geändert/);
+  assert.equal(card._draft[0][0].end,630);
 });

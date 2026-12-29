@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.14.1`
+**Version:** `0.15.0`
 
 ## Funktionen
 
@@ -31,9 +31,20 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 6. Home Assistant neu starten.
 7. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach der Integration suchen.
 
-## Festes Dashboard „FRITZ!Box Wochenprogramm“
+## Festes Dashboard „FRITZ!Box Heizung“
 
-Nach Installation oder Update und einem vollständigen Home-Assistant-Neustart erscheint automatisch der zusätzliche Seitenleisten-Eintrag **FRITZ!Box Wochenprogramm** (`/fritzbox-wochenprogramm`). Die Seite ist unabhängig von Lovelace und benötigt keine manuelle Ressource oder YAML-Konfiguration.
+Nach Installation oder Update und einem vollständigen Home-Assistant-Neustart erscheint automatisch der zusätzliche Seitenleisten-Eintrag **FRITZ!Box Heizung** (`/fritzbox-wochenprogramm`). Die Seite ist unabhängig von Lovelace und benötigt keine manuelle Ressource oder YAML-Konfiguration.
+
+### Vier Ansichten
+
+- **Übersicht:** automatisch erkannte Thermostate und Gruppen, Ist-/Solltemperatur, Batteriestand (soweit das physische Gerät ihn meldet), Verbindungsstatus, Sondermodi, aktuelles Zeitfenster und nächster Wechsel.
+- **Wochenprogramm:** der bewährte vollständige Editor mit explizitem Speichern. Ein Entwurf muss vor einem Thermostat- oder Ansichtswechsel gespeichert bzw. verworfen werden.
+- **Heizprofile:** bereits vorhandene, zugeordnete FRITZ!Box-Zeitplanvorlagen und Temperatur-Presets öffnen und bearbeiten. Eine Vorlagenänderung wendet die Vorlage nicht automatisch an.
+- **Statistik:** wöchentliche geplante Komfort-/Absenkzeiten je Thermostat; Ist- und Soll-Verläufe öffnen die Home-Assistant-Entitätshistorie.
+
+Fehlende oder ungültige Messwerte werden nicht geschätzt. Die aktuelle FRITZ!Box-Umschaltzeit wird bevorzugt; ein berechneter Wechsel wird ausdrücklich als „laut Wochenplan“ gekennzeichnet. Die Anzeige „Komfort laut Plan“ und der Soll-/Ist-Vergleich sind keine tatsächliche Ventilstellungs- oder Verbrauchsmessung. Gruppen besitzen keinen gemeinsamen Batteriewert. Die neuen Temperatur-Sensoren beginnen ab Installation mit der Aufzeichnung durch Home Assistants Recorder (falls aktiviert; keine historischen Daten werden rückwirkend erzeugt).
+
+### Wochenprogramm
 
 - Automatische Auswahl aller verfügbaren Thermostat-Heizplansensoren dieser Integration.
 - Breite Wochenübersicht mit türkisfarbenen Komfortzeiten, Tagesstatus, aktueller Uhrzeit gemäß Home-Assistant-Zeitzone und deutlich erkennbarer Speicherleiste. Die Bearbeitungswerkzeuge sind sofort sichtbar.
@@ -62,7 +73,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.14.1
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.15.0
       type: module
 ```
 
@@ -73,6 +84,16 @@ Die Karte zeigt Komfortzeiten für Montag bis Sonntag. Am Desktop erfolgt die Be
 Den Ordner `custom_components/fritzbox_thermostat_scheduler` aus diesem Repository nach
 `config/custom_components/fritzbox_thermostat_scheduler` in Home Assistant kopieren und
 Home Assistant neu starten.
+
+## Temperatur-Sensoren
+
+Pro erkanntem Thermostat werden zusätzlich zwei numerische Sensoren angelegt:
+- **Isttemperatur** – Temperatur am Thermostat, sofern verfügbar
+- **Aktuelle Solltemperatur** – derzeitiges Temperatur-Soll (nicht das gespeicherte Komfort-Preset)
+
+Home Assistant legt die Entity-IDs automatisch anhand der Gerätenamen an. Beide Sensoren haben die Attribute `unit_uid` und `temperature_kind` zur eindeutigen Zuordnung im Dashboard. Die bestehenden Heizplan-Sensoren, Text- und Number-Entitäten bleiben erhalten.
+
+Die Datenfelder basieren auf der [FRITZ! Smart Home REST API für FRITZ!OS 8.2](https://fritz.support/resources/SmarthomeRestApiFRITZOS82.html); es werden keine zusätzlichen Geräteabfragen für die Raumübersicht benötigt.
 
 ## Temperatur-Presets
 

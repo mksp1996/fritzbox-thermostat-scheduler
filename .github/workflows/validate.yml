@@ -30,3 +30,20 @@ jobs:
         run: node --check custom_components/fritzbox_thermostat_scheduler/frontend/thermostat-schedule-card.js
       - name: Test weekly schedule logic
         run: node --test tests/*.test.cjs
+      - name: Test live telemetry
+        run: python -m unittest discover -s tests -p 'test_*.py'
+  dashboard-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Chromium test runtime
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Test fixed dashboard in Chromium
+        run: python tests/browser_dashboard.py

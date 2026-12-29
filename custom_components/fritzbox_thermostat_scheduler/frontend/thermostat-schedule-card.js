@@ -1550,6 +1550,20 @@ class FritzboxFixedWeekCard extends FritzboxThermostatScheduleCard {
     root.querySelectorAll(".day-copy-source").forEach(handle=>handle.addEventListener("pointerdown",event=>this._beginCopyDay(event)));
   }
 
+  openTemplate(uid) {
+    const state=this._stateForWeek();
+    if (!state || this._busy || this._drag || this._hasUnsavedChanges()) return false;
+    const template=(state.attributes.weekly_templates||[]).find(item=>String(item?.uid)===String(uid));
+    if (!template || !Array.isArray(template.weekly_schedule)) return false;
+    const select=this.shadowRoot.querySelector("[data-template-select]");
+    if (!select) return false;
+    select.value=String(uid);
+    if (select.value!==String(uid)) return false;
+    this._baselineKey="";
+    this._handleAction({dataset:{action:"edit-template"}});
+    return true;
+  }
+
   async _handleAction(button) {
     if (this._busy || !this._stateForWeek()) return;
     const action=button.dataset.action;
@@ -1560,6 +1574,15 @@ class FritzboxFixedWeekCard extends FritzboxThermostatScheduleCard {
     }
     if(action==="save" && !this._daysChanged().length &&
       !(this._activeTemplate && this._templateNameDraft!==this._templateBaseName)) return;
+    if(action==="save" && this._activeTemplate) {
+      const template=(this._stateForWeek().attributes.weekly_templates||[]).find(item=>String(item?.uid)===this._activeTemplate.uid);
+      if(!template || String(template.name||"")!==this._templateBaseName ||
+          String(template.timer_mode||"weekly")!==this._activeTemplate.timer_mode ||
+          JSON.stringify(this._makeDraft(template.weekly_schedule||[]))!==JSON.stringify(this._baseline)){
+        this._error="Die gespeicherte Vorlage wurde zwischenzeitlich geändert oder entfernt. Bitte den Entwurf verwerfen und die Vorlage erneut öffnen.";
+        this._render();return;
+      }
+    }
     if(action==="save" && !this._activeTemplate) {
       const current=this._makeDraft(this._scheduleFromState(this._stateForWeek()));
       if(JSON.stringify(current)!==JSON.stringify(this._baseline)){
@@ -1590,25 +1613,78 @@ if (!customElements.get("fritzbox-thermostat-fixed-week-card")) {
   customElements.define("fritzbox-thermostat-fixed-week-card",FritzboxFixedWeekCard);
 }
 
-// Fixed Home Assistant sidebar page. The Lovelace card remains unchanged for
-// existing dashboards; the page reuses the same editor with a wider layout.
+// The following helpers use only confirmed plan data. They do not infer valve
+// position, energy use or a running heater from a target temperature.
+function dashboardWeekly(entries) {
+  if (!Array.isArray(entries)) return null;
+  const times = new Set(), result = [];
+  for (const entry of entries) {
+    const time = entry?.time;
+    const preset = String(entry?.preset || entry?.temperaturePreset || "").toLowerCase();
+    if (!Number.isInteger(time) || time < 0 || time >= WEEK_MINUTES || times.has(time) ||
+        !["comfort","reduced"].includes(preset)) return null;
+    times.add(time);
+    result.push({time,preset});
+  }
+  return result.sort((a,b)=>a.time-b.time);
+}
+
+function dashboardPlan(entries, timerMode, now) {
+  if (timerMode !== "weekly") return {mode:timerMode==="disabled"?"disabled":"unknown", active:null, next:null, days:null};
+  const schedule = dashboardWeekly(entries);
+  if (!schedule?.length) return {mode:"unknown",active:null,next:null,days:null};
+  const minute = now.day*DAY_MINUTES+now.minute;
+  const active = schedule.filter(point=>point.time<=minute).at(-1)?.preset || schedule.at(-1).preset;
+  const next = schedule.map((point,index)=>({
+    ...point, change:point.preset!==schedule[(index+schedule.length-1)%schedule.length].preset,
+    distance:(point.time-minute+WEEK_MINUTES)%WEEK_MINUTES || WEEK_MINUTES
+  })).filter(point=>point.change).sort((a,b)=>a.distance-b.distance)[0] || null;
+  const days = Array.from({length:7},(_,day)=>{
+    const intervals=FritzboxThermostatScheduleCard.prototype._intervalsForDay(schedule,day);
+    return {intervals,minutes:intervals.reduce((sum,p)=>sum+p.end-p.start,0)};
+  });
+  return {mode:"weekly",active,next,days};
+}
+
+const dashboardNumber = value => typeof value==="number" && Number.isFinite(value) ? value : null;
+const dashboardTemp = value => dashboardNumber(value)===null ? "–" : value.toLocaleString("de-DE",{minimumFractionDigits:1,maximumFractionDigits:1})+" °C";
+const dashboardDuration = minutes => Math.floor(minutes/60)+" h "+String(minutes%60).padStart(2,"0")+" min";
+const dashboardHours = minutes => (minutes/60).toLocaleString("de-DE",{maximumFractionDigits:2})+" h";
+
+function dashboardStatus(attrs, available, plan) {
+  if (!available) return {text:"Nicht verfügbar",tone:"off",icon:"alert-circle-outline"};
+  if (attrs.connected===false) return {text:"Nicht verbunden",tone:"off",icon:"wifi-off"};
+  if (attrs.window_open_active===true) return {text:"Fenster-offen-Modus",tone:"neutral",icon:"window-open-variant"};
+  if (attrs.boost_active===true) return {text:"Boost aktiv",tone:"warm",icon:"flash"};
+  if (attrs.holiday_active===true) return {text:"Urlaubsmodus",tone:"neutral",icon:"palm-tree"};
+  if (attrs.summer_active===true) return {text:"Sommermodus",tone:"neutral",icon:"white-balance-sunny"};
+  if (plan.mode==="disabled") return {text:"Wochenplan deaktiviert",tone:"neutral",icon:"calendar-remove"};
+  if (plan.active==="comfort") return {text:"Komfort laut Plan",tone:"warm",icon:"white-balance-sunny"};
+  if (plan.active==="reduced") return {text:"Absenkung laut Plan",tone:"neutral",icon:"weather-night"};
+  return {text:"Status unbekannt",tone:"neutral",icon:"help-circle-outline"};
+}
+
+// Fixed Home Assistant sidebar page; all four views share the same selection.
+// The established weekly editor stays mounted while navigating, and a draft
+// must be saved or discarded before a different view/device is opened.
 class FritzboxThermostatSchedulePanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({mode:"open"});
     this._entity = "";
+    this._view = "overview";
   }
 
   connectedCallback() {
     this._render();
     if (this._clockTimer == null) {
       this._clockTimer = setInterval(() => {
-        if (!this._card || !this._hass || this._select?.matches(":focus")) return;
-        const now = this._card._dashboardNow();
+        if (!this._hass) return;
+        const now = this._now();
         const key = now.day + ":" + now.minute;
         if (key !== this._clockKey) {
           this._clockKey = key;
-          this._card.hass = this._hass;
+          this._render();
         }
       }, 15000);
     }
@@ -1635,58 +1711,253 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this._render();
   }
 
+  _escape(value) { return FritzboxThermostatScheduleCard.prototype._escape(value); }
+  _now() { return FritzboxThermostatScheduleCard.prototype._dashboardNow.call(this); }
+
   _availableSchedules() {
     const states = this._hass?.states || {};
     return Object.entries(states).filter(([id,state]) => {
       const attr = state?.attributes || {};
-      // Actual integration sensors carry a unit UID and a weekly schedule.
-      // Templates (template_uid without unit_uid) and unrelated sensors aren't selectable.
       return id.startsWith("sensor.") && !!attr.unit_uid && !attr.template_uid &&
         Array.isArray(attr.weekly_schedule) && Object.hasOwn(attr,"weekly_templates");
     }).map(([id,state]) => ({
       id,
-      name: state.attributes.friendly_name || state.state || id,
+      name: state.attributes.unit_name || state.attributes.friendly_name || state.state || id,
       available: !["unknown","unavailable"].includes(state.state)
     })).sort((a,b) => a.name.localeCompare(b.name,"de") || a.id.localeCompare(b.id));
   }
 
-  _selectEntity(entity) {
-    if (entity === this._entity) return;
+  _room(item, now=this._now()) {
+    const attrs=this._hass.states[item.id]?.attributes || {};
+    const live=item.available && attrs.connected!==false;
+    const plan=item.available ? dashboardPlan(attrs.weekly_schedule,attrs.timer_mode,now) : dashboardPlan(null,null,now);
+    return {...item,attrs,live,plan,status:dashboardStatus(attrs,item.available,plan)};
+  }
+
+  _guardNavigation() {
     if (this._card?._busy || this._card?._hasUnsavedChanges?.() || this._card?._drag) {
       this._message.textContent = "Bitte die aktuelle Bearbeitung erst speichern oder abbrechen.";
-      this._select.value = this._entity;
-      return;
+      if (this._select) this._select.value = this._entity;
+      return false;
     }
+    return true;
+  }
+
+  _selectEntity(entity) {
+    if (entity === this._entity) return true;
+    if (!this._guardNavigation()) return false;
     const option = this._availableSchedules().find(item => item.id === entity && item.available);
-    if (!option) { this._select.value = this._entity; return; }
+    if (!option) { if (this._select) this._select.value = this._entity; return false; }
     this._entity = entity;
     this._message.textContent = "";
     this._render();
+    return true;
+  }
+
+  _setView(view) {
+    if (!["overview","week","profiles","stats"].includes(view) || view===this._view) return;
+    if (!this._guardNavigation()) return;
+    if (this._view==="week" && this._card?._activeTemplate && this._card._stateForWeek()) {
+      this._card._handleAction({dataset:{action:"cancel"}});
+    }
+    this._view=view;
+    this._message.textContent="";
+    this._render();
+  }
+
+  _openWeek(entity, templateUid=null, showTemperatures=false) {
+    if (!this._guardNavigation()) return;
+    if (!this._selectEntity(entity)) return;
+    this._view="week";
+    this._message.textContent="";
+    this._render();
+    if (templateUid!==null) {
+      if (!this._card?.openTemplate?.(templateUid)) this._message.textContent="Die Vorlage ist nicht mehr verfügbar.";
+    } else if (this._card?._activeTemplate) {
+      this._card._handleAction({dataset:{action:"cancel"}});
+    }
+    if (showTemperatures) {
+      this._card._detailsOpen.add("temperature");
+      const details=this._card.shadowRoot.querySelector('[data-extra="temperature"]');
+      if (details) { details.open=true; details.scrollIntoView({block:"nearest"}); }
+    }
+  }
+
+  _nextChange(room) {
+    const {attrs,plan,live}=room;
+    if (!live) return {time:"–",detail:"Keine aktuellen Daten"};
+    // FRITZ!Box's own future change timestamp takes precedence over a plan
+    // calculation, since special modes or manual changes can alter it.
+    const stamp=dashboardNumber(attrs.next_change_time);
+    if (stamp!==null && stamp*1000>Date.now() && stamp*1000<8.64e15) {
+      let formatted;
+      try {
+        formatted=new Intl.DateTimeFormat("de-DE",{weekday:"short",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:this._hass.config?.time_zone}).format(new Date(stamp*1000));
+      } catch {
+        formatted=new Intl.DateTimeFormat("de-DE",{weekday:"short",hour:"2-digit",minute:"2-digit"}).format(new Date(stamp*1000));
+      }
+      return {time:formatted,detail:"FRITZ!Box"+(dashboardNumber(attrs.next_change_temperature)!==null?" · "+dashboardTemp(attrs.next_change_temperature):"")};
+    }
+    const next=plan.next;
+    if (!next) return {time:plan.mode==="weekly"?"Keine Umschaltung":"–",detail:plan.mode==="disabled"?"Wochenplan deaktiviert":"Laut Wochenplan"};
+    const day=Math.floor(next.time/DAY_MINUTES), minute=next.time%DAY_MINUTES;
+    const time=String(Math.floor(minute/60)).padStart(2,"0")+":"+String(minute%60).padStart(2,"0");
+    return {time:DAY_NAMES[day].slice(0,2)+" "+time,detail:"Laut Wochenplan · "+(next.preset==="comfort"?"Komfort":"Absenkung")};
+  }
+
+  _miniTrack(intervals, now=null) {
+    const bars=intervals.map(p=>'<i style="left:'+p.start/DAY_MINUTES*100+'%;width:'+(p.end-p.start)/DAY_MINUTES*100+'%"></i>').join("");
+    return '<div class="mini-track" aria-hidden="true">'+bars+(now===null?"":'<b style="left:'+now/DAY_MINUTES*100+'%"></b>')+'</div>';
+  }
+
+  _overview(rooms) {
+    const e=value=>this._escape(value), now=this._now();
+    const available=rooms.filter(room=>room.live).length;
+    const batteries=rooms.filter(room=>room.live && (room.attrs.battery_low===true || (dashboardNumber(room.attrs.battery_percent)!==null && room.attrs.battery_percent<=20))).length;
+    const comfort=rooms.filter(room=>room.live && room.plan.active==="comfort").length;
+    const cards=rooms.map(room=>{
+      const a=room.attrs, status=room.status, current=room.live?dashboardNumber(a.current_temperature):null, target=room.live?dashboardNumber(a.set_point_temperature):null;
+      const battery=room.live?dashboardNumber(a.battery_percent):null, low=room.live&&(a.battery_low===true||(battery!==null&&battery<=20));
+      const next=this._nextChange(room);
+      const batteryText=a.is_group?"Gruppe":battery===null?(low?"Niedrig":"–"):battery.toLocaleString("de-DE")+" %";
+      const times=room.plan.days?.[now.day]?.intervals;
+      return '<article class="room-card'+(!room.live?' offline':'')+'"><div class="room-top"><span class="room-icon"><ha-icon icon="mdi:'+(a.is_group?'radiator':'home-thermometer-outline')+'"></ha-icon></span><div class="room-title"><h3>'+e(room.name)+'</h3>'+(a.device_model?'<p>'+e(a.device_model)+'</p>':'')+'</div><span class="connection'+(room.live?' online':'')+'" title="'+(room.live?"Daten verfügbar":"Nicht verfügbar")+'"></span></div>'+
+        '<div class="reading-grid"><div><span class="small-label">Isttemperatur</span><strong class="reading">'+e(dashboardTemp(current))+'</strong></div><div><span class="small-label">Solltemperatur</span><strong class="target">'+e(dashboardTemp(target))+'</strong></div></div>'+
+        '<div class="room-status '+status.tone+'"><ha-icon icon="mdi:'+status.icon+'"></ha-icon>'+e(status.text)+'</div>'+
+        (current!==null&&target!==null?'<p class="comparison">'+(current<target?'Isttemperatur unter Soll':current>target?'Isttemperatur über Soll':'Solltemperatur erreicht')+'</p>':'<p class="comparison">Keine vollständigen Temperaturdaten</p>')+
+        '<div class="room-metrics"><div><span class="small-label"><ha-icon icon="mdi:battery-outline"></ha-icon> Batterie</span><strong class="'+(low?'warning':'')+'">'+e(batteryText)+'</strong></div><div><span class="small-label"><ha-icon icon="mdi:calendar-clock"></ha-icon> Nächster Wechsel</span><strong>'+e(next.time)+'</strong><span class="small-label">'+e(next.detail)+'</span></div></div>'+
+        '<div class="today-plan"><div><span class="small-label">Heute · geplanter Komfort</span><span class="small-label">'+(times?dashboardHours(room.plan.days[now.day].minutes):"–")+'</span></div>'+(times?this._miniTrack(times,now.minute):'<p class="comparison">Kein aktiver Wochenplan</p>')+'</div>'+
+        '<button class="room-action" data-open-week="'+e(room.id)+'"'+(!room.available?' disabled':'')+'>Wochenprogramm <ha-icon icon="mdi:arrow-right"></ha-icon></button></article>';
+    }).join("");
+    return '<div class="view-heading"><div><h1>Raumübersicht</h1><p>Temperaturen und Wochenprogramme deiner FRITZ!Box-Thermostate.</p></div></div>'+
+      '<div class="overview-kpis">'+[[rooms.length,"Thermostate","radiator"],[available,"Verfügbar","check-circle-outline"],[comfort,"Komfort laut Plan","white-balance-sunny"],[batteries,"Batteriewarnungen","battery-alert-variant-outline"]].map(([value,label,icon])=>'<div class="kpi"><span class="kpi-icon"><ha-icon icon="mdi:'+icon+'"></ha-icon></span><div><strong>'+value+'</strong><span>'+label+'</span></div></div>').join("")+'</div>'+
+      '<div class="room-grid">'+cards+'</div><p class="view-note">Istwerte stammen vom Thermostat. Der Planstatus und der Temperaturvergleich zeigen keine gemessene Ventilstellung oder Heizleistung.</p>';
+  }
+
+  _profiles(rooms) {
+    const e=value=>this._escape(value), groups=new Map();
+    for (const room of rooms) {
+      if (!room.available) continue;
+      for (const template of room.attrs.weekly_templates || []) {
+        if (!template?.uid || !Array.isArray(template.weekly_schedule)) continue;
+        const key=String(template.uid);
+        if (!groups.has(key)) groups.set(key,{template,rooms:[]});
+        groups.get(key).rooms.push(room);
+      }
+    }
+    const cards=[...groups.values()].sort((a,b)=>String(a.template.name||"").localeCompare(String(b.template.name||""),"de")).map(({template,rooms:members})=>{
+      const plan=dashboardPlan(template.weekly_schedule,template.timer_mode,this._now());
+      return '<article class="profile-card"><div class="room-top"><span class="room-icon"><ha-icon icon="mdi:calendar-multiple"></ha-icon></span><div class="room-title"><h3>'+e(template.name||"Zeitplanvorlage")+'</h3><p>'+e(members.map(r=>r.name).join(", "))+'</p></div></div>'+
+        '<p class="profile-meta">'+(plan.days?dashboardDuration(plan.days.reduce((sum,d)=>sum+d.minutes,0))+' Komfort / Woche':plan.mode==="disabled"?"Wochen-Timer deaktiviert":"Zeitplan nicht auswertbar")+'</p>'+
+        (plan.days?'<div class="profile-days">'+plan.days.map((day,index)=>'<div><span>'+DAY_NAMES[index].slice(0,2)+'</span>'+this._miniTrack(day.intervals)+'</div>').join("")+'</div>':'')+
+        '<button class="room-action" data-open-week="'+e(members[0].id)+'" data-template="'+e(template.uid)+'">Vorlage bearbeiten <ha-icon icon="mdi:arrow-right"></ha-icon></button></article>';
+    }).join("");
+    const presets=rooms.map(room=>'<div class="preset-row"><span>'+e(room.name)+'</span><strong>'+e(dashboardTemp(room.available?room.attrs.comfort_temperature:null))+'</strong><strong>'+e(dashboardTemp(room.available?room.attrs.reduced_temperature:null))+'</strong><button data-open-week="'+e(room.id)+'" data-show-temperatures="true"'+(!room.available?' disabled':'')+'>Bearbeiten</button></div>').join("");
+    return '<div class="view-heading"><div><h1>Heizprofile</h1><p>Vorhandene FRITZ!Box-Zeitplanvorlagen und Temperatur-Presets.</p></div></div>'+
+      '<section class="view-card"><div class="section-top"><div><h2>Zeitplanvorlagen</h2><p>Bearbeitete Vorlagen werden gespeichert, aber nicht automatisch auf Thermostate angewendet.</p></div></div>'+
+      (cards?'<div class="profile-grid">'+cards+'</div>':'<p class="empty-note">Keine zugeordneten FRITZ!Box-Zeitplanvorlagen gefunden.</p>')+'</section>'+
+      '<section class="view-card"><div class="section-top"><div><h2>Komfort und Absenkung</h2><p>Gespeicherte Temperatur-Presets je Thermostat.</p></div></div><div class="preset-row preset-head"><span>Thermostat</span><span>Komfort</span><span>Absenkung</span><span></span></div>'+presets+'</section>';
+  }
+
+  _historyButton(room,kind,label) {
+    const id=Object.entries(this._hass.states).find(([id,state])=>id.startsWith("sensor.") &&
+      state.attributes?.unit_uid===room.attrs.unit_uid && state.attributes?.temperature_kind===kind)?.[0];
+    return id?'<button data-history="'+this._escape(id)+'"><ha-icon icon="mdi:chart-line"></ha-icon>'+label+'</button>':"";
+  }
+
+  _statistics(rooms) {
+    const e=value=>this._escape(value);
+    const cards=rooms.map(room=>{
+      const days=room.plan.days,total=days?.reduce((sum,d)=>sum+d.minutes,0);
+      return '<article class="stat-card"><div class="room-top"><div class="room-title"><h3>'+e(room.name)+'</h3><p>'+(days?"Gespeicherter Wochenplan":room.plan.mode==="disabled"?"Wochenplan deaktiviert":"Wochenplan nicht auswertbar")+'</p></div>'+
+        (days?'<strong class="stat-total">'+dashboardHours(total)+'</strong>':'')+'</div>'+
+        (days?'<div class="stat-chart" aria-label="Geplante Komfortzeit pro Wochentag">'+days.map((day,index)=>'<div class="stat-row"><span>'+DAY_NAMES[index].slice(0,2)+'</span><div class="stat-track"><i style="width:'+day.minutes/DAY_MINUTES*100+'%"></i></div><span>'+dashboardHours(day.minutes)+'</span></div>').join("")+'</div><div class="stat-footer"><span>Komfort <strong>'+Math.round(total/WEEK_MINUTES*100)+' %</strong></span><span>Absenkung <strong>'+dashboardHours(WEEK_MINUTES-total)+'</strong></span></div>':'')+
+        '<div class="history-actions">'+this._historyButton(room,"current_temperature","Ist-Verlauf")+this._historyButton(room,"set_point_temperature","Soll-Verlauf")+'</div></article>';
+    }).join("");
+    return '<div class="view-heading"><div><h1>Statistik</h1><p>Geplante Komfort- und Absenkzeiten pro Woche.</p></div></div><div class="profile-grid">'+cards+'</div>'+
+      '<p class="view-note">Planstatistik, keine gemessene Heizdauer oder Energie. Die Ist- und Soll-Verläufe öffnen die Home-Assistant-Entitätshistorie; Aufzeichnungen beginnen nach dem Update und benötigen den Recorder.</p>';
+  }
+
+  _renderContent(options) {
+    if (this._view==="week" || !options.length) return;
+    const rooms=options.map(item=>this._room(item));
+    const markup=this._view==="overview"?this._overview(rooms):this._view==="profiles"?this._profiles(rooms):this._statistics(rooms);
+    if (this._bodyMarkup!==markup) {
+      this._body.innerHTML=markup;
+      this._bodyMarkup=markup;
+    }
+  }
+
+  _styles() {
+    return `
+      :host{display:block;width:100%;height:100%;overflow:auto;background:var(--primary-background-color,#f4f6f8);font:inherit}
+      *{box-sizing:border-box}
+      .page{min-height:100%;padding:clamp(12px,2.5vw,34px);background:#f4f6f8;color:#172a38;--line:#e1e8ec;--surface:#fff;--muted:#607482;--brand:#087f72;--soft:#e6f5ee;--track:#f1f5f6;--warning:#a86416;font-family:Inter,Roboto,"Segoe UI",sans-serif;font-size:14px}
+      .page.dark{background:#101a21;color:#edf5f6;--line:#354953;--surface:#18252e;--muted:#a3b8c2;--brand:#65d9bf;--soft:#163c34;--track:#25353e;--warning:#ffca81;color-scheme:dark}
+      .shell{max-width:1800px;margin:auto}
+      header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+      .brand{display:flex;align-items:center;gap:11px;font-weight:750;font-size:clamp(16px,1.8vw,22px);letter-spacing:-.3px}
+      button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:11px;min-height:42px}
+      button{cursor:pointer;padding:9px 13px;font-weight:650}button:hover:not(:disabled){background:var(--track)}button:disabled,select:disabled{opacity:.5;cursor:not-allowed}
+      button ha-icon{--mdc-icon-size:19px;color:var(--brand)}
+      .menu{display:grid;place-items:center;width:42px;min-height:42px;padding:0;flex:none}.menu ha-icon{--mdc-icon-size:25px}
+      select{padding:10px 14px;width:min(300px,100%);min-width:0;font-weight:650;color:inherit;background:var(--surface);border-color:var(--line)}
+      label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;flex-wrap:wrap;max-width:100%}.page.dark label select{color:#edf5f6}
+      button:focus-visible,select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+      #message{font-size:13px;color:var(--warning);margin:0 0 12px}
+      #message:empty{display:none}
+      #empty{padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:20px;color:var(--muted)}
+      .nav{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 24px;padding-bottom:13px;border-bottom:1px solid var(--line)}
+      .nav button{display:inline-flex;align-items:center;gap:7px;min-height:43px;padding:10px 16px}
+      .nav button[aria-current="page"]{background:var(--soft);border-color:var(--brand);color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand)}
+      .view-heading{display:flex;align-items:flex-start;justify-content:space-between;margin:0 0 20px;gap:12px}
+      h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,3vw,32px);font-weight:770;letter-spacing:-.8px;line-height:1.15}h2{font-size:19px;letter-spacing:-.2px}h3{font-size:clamp(16px,1.5vw,19px);font-weight:730;overflow-wrap:anywhere}
+      .view-heading p,.section-top p{color:var(--muted);line-height:1.5;margin-top:6px;font-size:14px}
+      .overview-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:20px}
+      .kpi{display:flex;align-items:center;gap:13px;padding:17px;background:var(--surface);border:1px solid var(--line);border-radius:17px;min-width:0}
+      .kpi-icon,.room-icon{display:grid;place-items:center;width:44px;height:44px;background:var(--soft);color:var(--brand);border-radius:13px;flex:none}
+      .kpi-icon ha-icon,.room-icon ha-icon{--mdc-icon-size:24px}
+      .kpi strong{display:block;font-size:25px;font-weight:770;line-height:1.1;font-variant-numeric:tabular-nums}.kpi span:not(.kpi-icon){display:block;font-size:12px;color:var(--muted);margin-top:5px}
+      .room-grid,.profile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+      .room-card,.profile-card,.stat-card,.view-card{display:flex;flex-direction:column;gap:18px;background:var(--surface);border:1px solid var(--line);border-radius:21px;padding:20px;min-width:0;box-shadow:0 2px 10px #163c4e08}
+      .room-card.offline .room-icon{background:var(--track);color:var(--muted)}
+      .room-top{display:flex;align-items:center;gap:11px;min-width:0}.room-title{min-width:0;flex:1}.room-title p{color:var(--muted);font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+      .connection{width:10px;height:10px;border-radius:50%;background:#a2aab0;flex:none}.connection.online{background:#159a62;box-shadow:0 0 0 4px var(--soft)}
+      .reading-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:10px;align-items:end;padding-top:4px}
+      .reading-grid strong{display:block;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-1px;margin-top:5px;line-height:1.15}
+      .reading{font-size:clamp(25px,3vw,37px);color:var(--brand);font-weight:760}.target{font-size:clamp(21px,2.3vw,29px);font-weight:720}
+      .small-label{display:block;color:var(--muted);font-size:12px;line-height:1.4}.small-label ha-icon{--mdc-icon-size:15px;vertical-align:middle}
+      .room-status{align-self:flex-start;border-radius:9px;padding:6px 9px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);background:var(--track);font-size:12px;font-weight:650}
+      .room-status ha-icon{--mdc-icon-size:16px}.room-status.warm{color:var(--brand);background:var(--soft)}.room-status.off{color:var(--warning)}
+      .comparison{color:var(--muted);font-size:12px;line-height:1.4;margin-top:-10px}
+      .room-metrics{display:grid;grid-template-columns:1fr 1.65fr;gap:13px;border-top:1px solid var(--line);padding-top:16px}.room-metrics strong{display:block;overflow-wrap:anywhere;margin:5px 0 2px;font-size:14px}
+      .warning{color:var(--warning)}.today-plan{margin-top:auto}.today-plan>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:5px;margin-bottom:7px}
+      .today-plan .comparison{margin-top:0}
+      .mini-track{position:relative;height:13px;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1px),var(--line) calc(25% - 1px),var(--line) 25%),var(--track);border-radius:5px;border:1px solid var(--line);overflow:hidden}
+      .mini-track i{position:absolute;inset-block:1px;background:#087f72;border-radius:3px}.mini-track b{position:absolute;inset-block:0;width:2px;background:#e87945}.page.dark .mini-track i{background:#269e8c}
+      .room-action{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;color:var(--brand);background:var(--soft);border-color:transparent;margin-top:auto;text-align:left}
+      .room-action:hover:not(:disabled){border-color:var(--brand);background:var(--soft)}
+      .view-note{color:var(--muted);font-size:12px;line-height:1.5;margin-top:16px}
+      .view-card{margin-bottom:15px;gap:15px}.section-top{display:flex;justify-content:space-between}.empty-note{color:var(--muted);padding:16px;background:var(--track);border-radius:10px}
+      .profile-card{padding:16px;box-shadow:none}.profile-meta{color:var(--brand);font-size:14px;font-weight:650}
+      .profile-days{display:grid;gap:7px}.profile-days>div{display:grid;grid-template-columns:23px 1fr;gap:7px;align-items:center}.profile-days span{font-size:11px;color:var(--muted)}
+      .preset-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:12px}.preset-row>span:first-child{overflow-wrap:anywhere}.preset-head{font-size:12px;color:var(--muted);border-top:0;padding:0}
+      .stat-total{font-size:23px;color:var(--brand);white-space:nowrap}.stat-chart{display:grid;gap:10px}.stat-row{display:grid;grid-template-columns:25px minmax(0,1fr) 62px;gap:8px;align-items:center;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.stat-row>span:last-child{text-align:right}
+      .stat-track{height:13px;background:var(--track);border-radius:5px;overflow:hidden}.stat-track i{display:block;height:100%;background:#087f72;border-radius:5px}.page.dark .stat-track i{background:#269e8c}
+      .stat-footer{display:flex;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:12px}.stat-footer strong{color:var(--brand);margin-left:3px}.history-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:auto}.history-actions button{display:flex;align-items:center;gap:4px;font-size:12px}
+      [hidden]{display:none!important}
+      @media(min-width:1450px){.room-grid{grid-template-columns:repeat(auto-fit,minmax(360px,1fr))}}
+      @media(max-width:850px){.overview-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi{padding:13px}.nav{margin-bottom:18px}}
+      @media(max-width:480px){header{margin-bottom:12px}.nav{display:grid;grid-template-columns:1fr 1fr;gap:5px}.nav button{font-size:12px;min-height:40px;padding:8px;justify-content:center}.nav button ha-icon{--mdc-icon-size:17px}.kpi-icon{width:34px;height:34px}.kpi-icon ha-icon{--mdc-icon-size:20px}.kpi{gap:7px;padding:10px}.kpi strong{font-size:22px}.kpi span:not(.kpi-icon){font-size:10px}.room-card,.view-card,.stat-card{padding:15px;border-radius:16px}.room-grid,.profile-grid{gap:10px}.preset-row{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);font-size:12px}.preset-row button{grid-column:1/-1}.preset-head span:last-child{display:none}.preset-row strong{font-size:12px}.view-heading{margin-bottom:14px}.reading{font-size:31px}.target{font-size:24px}}
+    `;
   }
 
   _render() {
     if (!this.shadowRoot || !this._hass) return;
     if (!this._select) {
-      this.shadowRoot.innerHTML = `<style>
-        :host{display:block;width:100%;height:100%;overflow:auto;background:var(--primary-background-color,#f4f6f8);font:inherit}
-        *{box-sizing:border-box}
-        .page{min-height:100%;padding:clamp(12px,2.5vw,34px);background:#f4f6f8;color:#172a38;--line:#e1e8ec;--surface:#fff;--muted:#607482;--brand:#087f72}
-        .page.dark{background:#101a21;color:#edf5f6;--line:#354953;--surface:#18252e;--muted:#a3b8c2;--brand:#65d9bf;color-scheme:dark}
-        .shell{max-width:1800px;margin:auto}
-        header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-        .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px}
-        button,select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:11px;min-height:42px}
-        button{display:grid;place-items:center;width:37px;min-height:37px;padding:0;cursor:pointer}
-        button ha-icon{--mdc-icon-size:24px;color:var(--brand)}
-        select{padding:10px 14px;width:min(300px,100%);min-width:0;font-weight:650;color:var(--ink,#172a38);background:var(--surface);border-color:var(--line)}
-        label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;flex-wrap:wrap;max-width:100%}.page.dark label select{color:#edf5f6}
-        button:focus-visible,select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-        #message{font-size:13px;color:var(--muted);margin:0 0 12px}
-        #message:empty{display:none}
-        #empty{padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:20px;color:var(--muted)}
-        [hidden]{display:none!important}
-        @media(max-width:600px){header{align-items:flex-start;flex-direction:column}.brand{font-size:15px}label,select{width:100%}}
-      </style><main class="page"><div class="shell"><header><div class="brand"><button aria-label="Home Assistant Menü öffnen" title="Home Assistant Menü öffnen"><ha-icon icon="mdi:menu"></ha-icon></button><span>FRITZ!Box Thermostat Scheduler</span></div><label>Thermostat<select aria-label="Thermostat auswählen"></select></label></header><p id="message" role="status"></p><div id="empty" hidden>Keine FRITZ!Box-Heizplan-Entitäten gefunden. Prüfe, ob die Thermostat-Scheduler-Integration eingerichtet und verbunden ist.</div><div id="card"></div></div></main>`;
+      this.shadowRoot.innerHTML = '<style>'+this._styles()+'</style><main class="page"><div class="shell"><header><div class="brand"><button class="menu" aria-label="Home Assistant Menü öffnen" title="Home Assistant Menü öffnen"><ha-icon icon="mdi:menu"></ha-icon></button><span>FRITZ!Box Heizungszentrale</span></div><label>Thermostat<select aria-label="Thermostat auswählen"></select></label></header><nav class="nav" aria-label="Dashboard-Ansichten">'+
+        [["overview","view-grid-outline","Übersicht"],["week","calendar-clock","Wochenprogramm"],["profiles","calendar-multiple","Heizprofile"],["stats","chart-bar","Statistik"]].map(([key,icon,label])=>'<button data-tab="'+key+'"><ha-icon icon="mdi:'+icon+'"></ha-icon>'+label+'</button>').join("")+
+        '</nav><p id="message" role="status"></p><div id="empty" hidden>Keine FRITZ!Box-Heizplan-Entitäten gefunden. Prüfe, ob die Thermostat-Scheduler-Integration eingerichtet und verbunden ist.</div><div id="body"></div><div id="card" hidden></div></div></main>';
       this._page = this.shadowRoot.querySelector(".page");
       this._select = this.shadowRoot.querySelector("select");
       this._thermostatLabel = this._select.closest("label");
@@ -1694,18 +1965,28 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
       this._message = this.shadowRoot.querySelector("#message");
       this._empty = this.shadowRoot.querySelector("#empty");
       this._container = this.shadowRoot.querySelector("#card");
+      this._body=this.shadowRoot.querySelector("#body");
       this._select.addEventListener("change", () => this._selectEntity(this._select.value));
       this._select.addEventListener("blur", () => this._render());
-      this.shadowRoot.querySelector("button").addEventListener("click", () => {
+      this.shadowRoot.querySelector(".menu").addEventListener("click", () => {
         this.dispatchEvent(new Event("hass-toggle-menu",{bubbles:true,composed:true}));
+      });
+      this.shadowRoot.querySelectorAll("[data-tab]").forEach(button=>button.addEventListener("click",()=>this._setView(button.dataset.tab)));
+      this._body.addEventListener("click",event=>{
+        const button=event.target.closest?.("button");
+        if (!button || button.disabled) return;
+        if (button.dataset.openWeek) this._openWeek(button.dataset.openWeek,button.dataset.template??null,button.dataset.showTemperatures==="true");
+        else if (button.dataset.history) this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:button.dataset.history},bubbles:true,composed:true}));
       });
     }
     const dark = this._hass.themes?.darkMode ?? (typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches);
     this._page.classList.toggle("dark", !!dark);
     const options = this._availableSchedules();
-    if (!this._entity) this._entity = options.find(item => item.available)?.id || "";
-    if (this._entity && !options.some(item => item.id === this._entity)) {
+    if (!this._entity) this._entity = options.find(item => item.available)?.id || options[0]?.id || "";
+    if (this._entity && !options.some(item => item.id === this._entity) && (this._card?._hasUnsavedChanges?.() || this._card?._busy || this._card?._drag)) {
       options.push({id:this._entity,name:this._entity,available:false});
+    } else if (!options.some(item=>item.id===this._entity)) {
+      this._entity=options.find(item=>item.available)?.id || options[0]?.id || "";
     }
     const signature = JSON.stringify(options);
     if (this._optionsSignature !== signature && !this._select.matches(":focus")) {
@@ -1723,26 +2004,41 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
         option.disabled = !item.available;
         this._select.append(option);
       }
-      this._select.value = this._entity;
       this._select.disabled = !options.some(item => item.available);
       this._optionsSignature = signature;
     }
-    this._empty.hidden = !!this._entity;
-    if (!this._entity) return;
-    if (!this._card || this._cardEntity !== this._entity) {
-      const card = document.createElement("fritzbox-thermostat-fixed-week-card");
+    if (!this._select.matches(":focus") && this._select.value!==this._entity) this._select.value=this._entity;
+    this.shadowRoot.querySelectorAll("[data-tab]").forEach(button=>{
+      if (button.dataset.tab===this._view) button.setAttribute("aria-current","page");
+      else button.removeAttribute("aria-current");
+    });
+    const week=this._view==="week";
+    this._empty.hidden=!!options.length;
+    this._container.hidden=!week||!this._entity;
+    this._body.hidden=week||!options.length;
+    this._thermostatLabel.hidden=!week;
+    if (week && this._entity && (!this._card || this._cardEntity !== this._entity)) {
+      const card = document.createElement("fritzbox-thermostat-heating-week-card");
       card.setConfig({entity:this._entity,dashboard:true});
       card.append(this._thermostatLabel);
       this._container.replaceChildren(card);
       this._card = card;
       this._cardEntity = this._entity;
     }
-    // Avoid replacing the slot or underlying card while the native thermostat
-    // selector is focused; the blur handler picks up the newest state.
-    if (!this._select.matches(":focus") || !this._card._hass) this._card.hass = this._hass;
+    if (this._card && this._cardEntity===this._entity && week &&
+        (!this._select.matches(":focus") || !this._card._hass)) this._card.hass = this._hass;
+    this._renderContent(options);
   }
 }
 
+// Distinct tags keep a cached pre-0.15 fixed panel or Lovelace card from
+// silently overriding this new dashboard. Existing Lovelace cards are untouched.
+if (!customElements.get("fritzbox-thermostat-heating-week-card")) {
+  customElements.define("fritzbox-thermostat-heating-week-card",class extends FritzboxFixedWeekCard {});
+}
 if (!customElements.get("fritzbox-thermostat-fixed-week-panel")) {
   customElements.define("fritzbox-thermostat-fixed-week-panel", FritzboxThermostatSchedulePanel);
+}
+if (!customElements.get("fritzbox-thermostat-heating-panel")) {
+  customElements.define("fritzbox-thermostat-heating-panel",class extends FritzboxThermostatSchedulePanel {});
 }
