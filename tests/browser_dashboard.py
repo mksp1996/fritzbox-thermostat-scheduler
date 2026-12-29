@@ -9,7 +9,7 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1440, "height": 1000})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.set_content("<style>body{margin:0}fritzbox-thermostat-heating-panel{height:100vh}</style>")
+    page.set_content("<style>body{margin:0}fritzbox-thermostat-official-panel{height:100vh}</style>")
     page.evaluate("""() => {
       // Simulate older components having cached their names.
       customElements.define("fritzbox-thermostat-schedule-card",class extends HTMLElement {});
@@ -18,7 +18,7 @@ with sync_playwright() as playwright:
     }""")
     page.add_script_tag(path=str(SOURCE), type="module")
     page.evaluate("""async () => {
-      await customElements.whenDefined("fritzbox-thermostat-heating-panel");
+      await customElements.whenDefined("fritzbox-thermostat-official-panel");
       const schedule=Array.from({length:7},(_,d)=>[
         {time:d*1440+480,preset:"comfort"},{time:d*1440+1380,preset:"reduced"}
       ]).flat();
@@ -26,17 +26,25 @@ with sync_playwright() as playwright:
       const make=(name,uid,extra)=>({state:name,attributes:{unit_name:name,unit_uid:uid,
         weekly_schedule:schedule,weekly_templates:[template],timer_mode:"weekly",
         comfort_temperature:22,reduced_temperature:18,current_temperature:21.4,set_point_temperature:22,
-        battery_percent:87,connected:true,...extra}});
+        battery_percent:99,connected:true,official_entities:{climate:"climate."+uid,temperature:"sensor."+uid+"_temp",comfort:"sensor."+uid+"_comfort",reduced:"sensor."+uid+"_eco",battery:"sensor."+uid+"_battery"},...extra}});
       window.model={states:{
         "sensor.living":make("Wohnzimmer","A",{}),
         "sensor.bed":make("Schlafzimmer","B",{current_temperature:18.2,set_point_temperature:18,battery_percent:17}),
         "sensor.bath":make("Badezimmer","C",{current_temperature:null,set_point_temperature:null,connected:false}),
         "sensor.target":{state:"22",attributes:{unit_uid:"A",temperature_kind:"set_point_temperature"}},
         "sensor.current":{state:"21.4",attributes:{unit_uid:"A",temperature_kind:"current_temperature"}}
+        ,"climate.A":{state:"heat",attributes:{current_temperature:21.4,temperature:22}},
+        "climate.B":{state:"heat",attributes:{current_temperature:18.2,temperature:18}},
+        "climate.C":{state:"unavailable",attributes:{}},
+        "sensor.A_temp":{state:"21.4",attributes:{}},
+        "sensor.A_comfort":{state:"22",attributes:{}},
+        "sensor.A_eco":{state:"18",attributes:{}},
+        "sensor.A_battery":{state:"87",attributes:{}},
+        "sensor.B_battery":{state:"17",attributes:{}}
       },config:{time_zone:"Europe/Berlin"},themes:{darkMode:false},callService:async(...args)=>window.writes.push(args)};
       window.writes=[];window.historyEntity=null;
       document.addEventListener("hass-more-info", e=>window.historyEntity=e.detail.entityId);
-      const panel=document.createElement("fritzbox-thermostat-heating-panel");
+      const panel=document.createElement("fritzbox-thermostat-official-panel");
       document.body.append(panel);panel.hass=window.model;window.panel=panel;
     }""")
     expect(page.get_by_role("heading", name="Raumübersicht")).to_be_visible()
@@ -60,8 +68,8 @@ with sync_playwright() as playwright:
     expect(page.locator('[data-template-name]')).to_have_value("Winter")
     page.locator('[data-tab="stats"]').click()
     expect(page.get_by_role("heading", name="Statistik")).to_be_visible()
-    page.get_by_role("button", name="Ist-Verlauf").click()
-    assert page.evaluate("window.historyEntity") == "sensor.current"
+    page.locator('[data-history="sensor.A_temp"]').click()
+    assert page.evaluate("window.historyEntity") == "sensor.A_temp"
     assert page.evaluate("window.writes.length") == 0
     page.locator('[data-tab="overview"]').click()
     page.evaluate("() => { model.themes.darkMode=true;panel.hass=model; }")

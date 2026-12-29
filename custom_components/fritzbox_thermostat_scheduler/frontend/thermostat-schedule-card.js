@@ -3,6 +3,40 @@ const DAY_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "S
 const DAY_MINUTES = 1440;
 const WEEK_MINUTES = 7 * DAY_MINUTES;
 
+// Only HA states belonging to the official fritzbox integration are mapped
+// by the backend registry lookup. Missing/disabled entities remain unknown.
+function officialAttributes(hass, attrs) {
+  const links=attrs.official_entities || {};
+  const raw=key=>hass?.states?.[links[key]];
+  const state=key=>{const x=raw(key);return x && !["unknown","unavailable"].includes(x.state)?x:null;};
+  const numeric=(value,unit)=>{
+    if (value==null || value==="" || typeof value==="boolean") return null;
+    const n=Number(value);
+    return Number.isFinite(n)?unit==="°F"?(n-32)*5/9:n:null;
+  };
+  const n=key=>numeric(state(key)?.state,state(key)?.attributes?.unit_of_measurement);
+  const flag=key=>state(key)?.state==="on"?true:state(key)?.state==="off"?false:null;
+  const climate=state("climate"), ca=climate?.attributes||{};
+  const time=Date.parse(state("next_time")?.state||"");
+  const preset=ca.preset_mode;
+  return {...attrs,
+    official_entities:links, official_mapped:!!links.climate,
+    connected:links.climate?Boolean(climate):null,
+    comfort_temperature:n("comfort"), reduced_temperature:n("reduced"),
+    current_temperature:numeric(ca.current_temperature,ca.temperature_unit||hass?.config?.unit_system?.temperature)??n("temperature"),
+    set_point_temperature:climate?.state==="off"?null:numeric(ca.temperature,ca.temperature_unit||hass?.config?.unit_system?.temperature),
+    device_model:null, battery_percent:attrs.is_group?null:n("battery"),
+    battery_low:attrs.is_group?null:flag("battery_low"),
+    next_change_time:Number.isFinite(time)?time/1000:null,
+    next_change_temperature:n("next_temperature"),
+    window_open_active:flag("window"),
+    holiday_active:flag("holiday")??(climate?preset==="holiday":null),
+    summer_active:flag("summer")??(climate?preset==="summer":null),
+    boost_active:preset==="boost", official_preset:preset, official_hvac_mode:climate?.state,
+    official_name:ca.friendly_name
+  };
+}
+
 class FritzboxThermostatScheduleCard extends HTMLElement {
   constructor() {
     super();
@@ -353,7 +387,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
     const now = this._dashboardNow();
     const state = this._hass.states[this._config.entity];
     const confirmed = this._makeDraft(this._scheduleFromState(state));
-    const attrs = state.attributes || {};
+    const attrs = officialAttributes(this._hass,state.attributes || {});
     const temp = value => value == null ? "" : " " + Number(value).toLocaleString("de-DE") + " °C";
     const rows = draft.map((intervals, day) => {
       const today = now.day === day;
@@ -429,7 +463,7 @@ class FritzboxThermostatScheduleCard extends HTMLElement {
         this._escape(this._config.entity) + (this._draft ? '<p>Der Entwurf bleibt erhalten, bis die Verbindung wieder verfügbar ist.</p>' : '') + "</div></ha-card>";
       return;
     }
-    var attributes = state.attributes || {};
+    var attributes = officialAttributes(this._hass,state.attributes || {});
     var schedule = this._scheduleFromState(state);
     var source = this._draft || this._makeDraft(schedule);
     var name = this._config.name || attributes.friendly_name || state.state || "Thermostat";
@@ -1509,7 +1543,7 @@ class FritzboxFixedWeekCard extends FritzboxThermostatScheduleCard {
       root.innerHTML=shell+'<section class="week-card">'+heading+'<p class="muted" role="status">Heizplan momentan nicht verfügbar.'+(this._hasUnsavedChanges()?' Der Entwurf bleibt erhalten.':'')+'</p></section></div>';
       return;
     }
-    const attrs = state.attributes;
+    const attrs = officialAttributes(this._hass,state.attributes || {});
     const confirmed = this._syncDashboard(state);
     const days = this._daysChanged();
     const dirty = days.length>0 || (!!this._activeTemplate && this._templateNameDraft!==this._templateBaseName);
@@ -1652,12 +1686,16 @@ const dashboardDuration = minutes => Math.floor(minutes/60)+" h "+String(minutes
 const dashboardHours = minutes => (minutes/60).toLocaleString("de-DE",{maximumFractionDigits:2})+" h";
 
 function dashboardStatus(attrs, available, plan) {
-  if (!available) return {text:"Nicht verfügbar",tone:"off",icon:"alert-circle-outline"};
+  if (!attrs.official_mapped) return {text:"FRITZ!SmartHome nicht zugeordnet",tone:"off",icon:"link-off"};
+  if (!available && attrs.connected!==true) return {text:"Nicht verfügbar",tone:"off",icon:"alert-circle-outline"};
   if (attrs.connected===false) return {text:"Nicht verbunden",tone:"off",icon:"wifi-off"};
   if (attrs.window_open_active===true) return {text:"Fenster-offen-Modus",tone:"neutral",icon:"window-open-variant"};
   if (attrs.boost_active===true) return {text:"Boost aktiv",tone:"warm",icon:"flash"};
   if (attrs.holiday_active===true) return {text:"Urlaubsmodus",tone:"neutral",icon:"palm-tree"};
   if (attrs.summer_active===true) return {text:"Sommermodus",tone:"neutral",icon:"white-balance-sunny"};
+  if (attrs.official_hvac_mode==="off") return {text:"Aus",tone:"neutral",icon:"power"};
+  if (attrs.official_preset==="comfort") return {text:"Komfort (FRITZ!SmartHome)",tone:"warm",icon:"white-balance-sunny"};
+  if (attrs.official_preset==="eco") return {text:"Absenkung (FRITZ!SmartHome)",tone:"neutral",icon:"weather-night"};
   if (plan.mode==="disabled") return {text:"Wochenplan deaktiviert",tone:"neutral",icon:"calendar-remove"};
   if (plan.active==="comfort") return {text:"Komfort laut Plan",tone:"warm",icon:"white-balance-sunny"};
   if (plan.active==="reduced") return {text:"Absenkung laut Plan",tone:"neutral",icon:"weather-night"};
@@ -1722,16 +1760,16 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
         Array.isArray(attr.weekly_schedule) && Object.hasOwn(attr,"weekly_templates");
     }).map(([id,state]) => ({
       id,
-      name: state.attributes.unit_name || state.attributes.friendly_name || state.state || id,
+      name: this._hass.states[state.attributes.official_entities?.climate]?.attributes?.friendly_name || state.attributes.unit_name || state.attributes.friendly_name || state.state || id,
       available: !["unknown","unavailable"].includes(state.state)
     })).sort((a,b) => a.name.localeCompare(b.name,"de") || a.id.localeCompare(b.id));
   }
 
   _room(item, now=this._now()) {
-    const attrs=this._hass.states[item.id]?.attributes || {};
-    const live=item.available && attrs.connected!==false;
+    const attrs=officialAttributes(this._hass,this._hass.states[item.id]?.attributes || {});
+    const live=attrs.connected===true;
     const plan=item.available ? dashboardPlan(attrs.weekly_schedule,attrs.timer_mode,now) : dashboardPlan(null,null,now);
-    return {...item,attrs,live,plan,status:dashboardStatus(attrs,item.available,plan)};
+    return {...item,name:attrs.official_name||item.name,attrs,live,plan,status:dashboardStatus(attrs,item.available,plan)};
   }
 
   _guardNavigation() {
@@ -1796,7 +1834,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
       } catch {
         formatted=new Intl.DateTimeFormat("de-DE",{weekday:"short",hour:"2-digit",minute:"2-digit"}).format(new Date(stamp*1000));
       }
-      return {time:formatted,detail:"FRITZ!Box"+(dashboardNumber(attrs.next_change_temperature)!==null?" · "+dashboardTemp(attrs.next_change_temperature):"")};
+      return {time:formatted,detail:"FRITZ!SmartHome"+(dashboardNumber(attrs.next_change_temperature)!==null?" · "+dashboardTemp(attrs.next_change_temperature):"")};
     }
     const next=plan.next;
     if (!next) return {time:plan.mode==="weekly"?"Keine Umschaltung":"–",detail:plan.mode==="disabled"?"Wochenplan deaktiviert":"Laut Wochenplan"};
@@ -1831,7 +1869,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     }).join("");
     return '<div class="view-heading"><div><h1>Raumübersicht</h1><p>Temperaturen und Wochenprogramme deiner FRITZ!Box-Thermostate.</p></div></div>'+
       '<div class="overview-kpis">'+[[rooms.length,"Thermostate","radiator"],[available,"Verfügbar","check-circle-outline"],[comfort,"Komfort laut Plan","white-balance-sunny"],[batteries,"Batteriewarnungen","battery-alert-variant-outline"]].map(([value,label,icon])=>'<div class="kpi"><span class="kpi-icon"><ha-icon icon="mdi:'+icon+'"></ha-icon></span><div><strong>'+value+'</strong><span>'+label+'</span></div></div>').join("")+'</div>'+
-      '<div class="room-grid">'+cards+'</div><p class="view-note">Istwerte stammen vom Thermostat. Der Planstatus und der Temperaturvergleich zeigen keine gemessene Ventilstellung oder Heizleistung.</p>';
+      '<div class="room-grid">'+cards+'</div><p class="view-note">Ist-/Sollwerte, Batterie und Modi stammen aus FRITZ!SmartHome. Nicht zugeordnete oder deaktivierte Entitäten liefern keine Werte. Der Planstatus und der Temperaturvergleich zeigen keine gemessene Ventilstellung oder Heizleistung.</p>';
   }
 
   _profiles(rooms) {
@@ -1860,8 +1898,8 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
   }
 
   _historyButton(room,kind,label) {
-    const id=Object.entries(this._hass.states).find(([id,state])=>id.startsWith("sensor.") &&
-      state.attributes?.unit_uid===room.attrs.unit_uid && state.attributes?.temperature_kind===kind)?.[0];
+    const links=room.attrs.official_entities||{};
+    const id=kind==="current_temperature"?(links.temperature||links.climate):links.climate;
     return id?'<button data-history="'+this._escape(id)+'"><ha-icon icon="mdi:chart-line"></ha-icon>'+label+'</button>':"";
   }
 
@@ -1875,7 +1913,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
         '<div class="history-actions">'+this._historyButton(room,"current_temperature","Ist-Verlauf")+this._historyButton(room,"set_point_temperature","Soll-Verlauf")+'</div></article>';
     }).join("");
     return '<div class="view-heading"><div><h1>Statistik</h1><p>Geplante Komfort- und Absenkzeiten pro Woche.</p></div></div><div class="profile-grid">'+cards+'</div>'+
-      '<p class="view-note">Planstatistik, keine gemessene Heizdauer oder Energie. Die Ist- und Soll-Verläufe öffnen die Home-Assistant-Entitätshistorie; Aufzeichnungen beginnen nach dem Update und benötigen den Recorder.</p>';
+      '<p class="view-note">Planstatistik, keine gemessene Heizdauer oder Energie. Die Verlaufslinks öffnen die vorhandenen FRITZ!SmartHome-Entitäten in Home Assistant (Recorder erforderlich).</p>';
   }
 
   _renderContent(options) {
@@ -2018,7 +2056,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this._body.hidden=week||!options.length;
     this._thermostatLabel.hidden=!week;
     if (week && this._entity && (!this._card || this._cardEntity !== this._entity)) {
-      const card = document.createElement("fritzbox-thermostat-heating-week-card");
+      const card = document.createElement("fritzbox-thermostat-official-week-card");
       card.setConfig({entity:this._entity,dashboard:true});
       card.append(this._thermostatLabel);
       this._container.replaceChildren(card);
@@ -2041,4 +2079,11 @@ if (!customElements.get("fritzbox-thermostat-fixed-week-panel")) {
 }
 if (!customElements.get("fritzbox-thermostat-heating-panel")) {
   customElements.define("fritzbox-thermostat-heating-panel",class extends FritzboxThermostatSchedulePanel {});
+}
+
+if (!customElements.get("fritzbox-thermostat-official-week-card")) {
+  customElements.define("fritzbox-thermostat-official-week-card",class extends FritzboxFixedWeekCard {});
+}
+if (!customElements.get("fritzbox-thermostat-official-panel")) {
+  customElements.define("fritzbox-thermostat-official-panel",class extends FritzboxThermostatSchedulePanel {});
 }

@@ -13,7 +13,7 @@ const sourcePath = path.join(
   "thermostat-schedule-card.js"
 );
 const source = fs.readFileSync(sourcePath, "utf8") +
-  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard; globalThis.__dashboardPlan = dashboardPlan; globalThis.__dashboardStatus = dashboardStatus;";
+  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard; globalThis.__dashboardPlan = dashboardPlan; globalThis.__dashboardStatus = dashboardStatus; globalThis.__officialAttributes=officialAttributes;";
 
 const oldLovelaceCard = class OldLovelaceCard {};
 const registered = new Map([["fritzbox-thermostat-schedule-card",oldLovelaceCard]]);
@@ -233,8 +233,8 @@ test("dashboard chart highlights current confirmed interval and labels drafts", 
   card._config={entity:"sensor.thermostat",dashboard:true};
   card._hass={states:{"sensor.thermostat":{state:"Wohnzimmer",attributes:{
     weekly_schedule:[{time:480,preset:"comfort"},{time:600,preset:"reduced"}],
-    comfort_temperature:22,reduced_temperature:18
-  }}}};
+    comfort_temperature:99,reduced_temperature:99,official_entities:{comfort:"sensor.official_comfort",reduced:"sensor.official_eco"}
+  }}, "sensor.official_comfort":{state:"22",attributes:{}}, "sensor.official_eco":{state:"18",attributes:{}}}};
   card._dashboardNow=()=>({day:0,minute:540});
   const confirmed=card._makeDraft(card._scheduleFromState(card._hass.states["sensor.thermostat"]));
   let markup=card._renderChart(confirmed);
@@ -278,7 +278,7 @@ test("fixed card and panel have independent tags even if old Lovelace card owns 
   assert.equal(registered.get("fritzbox-thermostat-schedule-card"),oldLovelaceCard);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-card"),sandbox.__FixedWeekForTests);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-panel"),sandbox.__SchedulePanelForTests);
-  assert.match(source,/document\.createElement\("fritzbox-thermostat-heating-week-card"\)/);
+  assert.match(source,/document\.createElement\("fritzbox-thermostat-official-week-card"\)/);
   assert.ok(registered.get("fritzbox-thermostat-heating-panel").prototype instanceof sandbox.__SchedulePanelForTests);
   assert.ok(registered.get("fritzbox-thermostat-heating-week-card").prototype instanceof sandbox.__FixedWeekForTests);
 });
@@ -358,10 +358,10 @@ test("constant comfort and disabled, invalid or unknown plans are distinguished"
 });
 test("actual modes and connectivity take precedence over a planned comfort window",()=>{
   const plan={active:"comfort",mode:"weekly"};
-  assert.equal(sandbox.__dashboardStatus({connected:false},true,plan).text,"Nicht verbunden");
-  assert.equal(sandbox.__dashboardStatus({window_open_active:true},true,plan).text,"Fenster-offen-Modus");
-  assert.equal(sandbox.__dashboardStatus({},true,plan).text,"Komfort laut Plan");
-  assert.equal(sandbox.__dashboardStatus({},false,plan).text,"Nicht verfügbar");
+  assert.equal(sandbox.__dashboardStatus({official_mapped:true,connected:false},true,plan).text,"Nicht verbunden");
+  assert.equal(sandbox.__dashboardStatus({official_mapped:true,window_open_active:true},true,plan).text,"Fenster-offen-Modus");
+  assert.equal(sandbox.__dashboardStatus({official_mapped:true},true,plan).text,"Komfort laut Plan");
+  assert.equal(sandbox.__dashboardStatus({official_mapped:true},false,plan).text,"Nicht verfügbar");
 });
 test("navigation safeguards block switching when a draft or a write is in progress",()=>{
   const panel=Object.create(sandbox.__SchedulePanelForTests.prototype);
@@ -378,8 +378,8 @@ test("overview suppresses unavailable temperatures, avoids template double count
   const panel=Object.create(sandbox.__SchedulePanelForTests.prototype);
   panel._now=()=>({day:0,minute:540});
   const template={uid:"a",name:"Winter <script>",weekly_schedule:[{time:0,preset:"comfort"}],timer_mode:"weekly"};
-  const attrs={unit_uid:"a",unit_name:"Room <script>",timer_mode:"weekly",weekly_schedule:[{time:480,preset:"comfort"},{time:600,preset:"reduced"}],weekly_templates:[template],current_temperature:20,set_point_temperature:22,battery_percent:15};
-  panel._hass={states:{"sensor.a":{attributes:attrs,state:"Room"},"sensor.b":{attributes:{...attrs,unit_uid:"b",unit_name:"Other",connected:false},state:"Other"}}};
+  const attrs={unit_uid:"a",unit_name:"Room <script>",timer_mode:"weekly",weekly_schedule:[{time:480,preset:"comfort"},{time:600,preset:"reduced"}],weekly_templates:[template],current_temperature:99,set_point_temperature:99,battery_percent:99,official_entities:{climate:"climate.a",battery:"sensor.a_battery"}};
+  panel._hass={states:{"sensor.a":{attributes:attrs,state:"Room"},"sensor.b":{attributes:{...attrs,unit_uid:"b",unit_name:"Other",official_entities:{climate:"climate.b"}},state:"Other"},"climate.a":{state:"heat",attributes:{current_temperature:20,temperature:22}},"climate.b":{state:"unavailable",attributes:{}}, "sensor.a_battery":{state:"15",attributes:{}}}};
   const rooms=panel._availableSchedules().map(r=>panel._room(r));
   const html=panel._overview(rooms);
   assert.match(html,/Room &lt;script&gt;/);
@@ -403,4 +403,16 @@ test("template updates are not overwritten after an external edit",async()=>{
   await card._handleAction({dataset:{action:"save"}});
   assert.match(card._error,/zwischenzeitlich geändert/);
   assert.equal(card._draft[0][0].end,630);
+});
+
+test("only mapped official entity states supply live values and temperatures",()=>{
+  const attrs={current_temperature:99,battery_percent:99,comfort_temperature:99,official_entities:{climate:"climate.real",battery:"sensor.b",comfort:"sensor.c",reduced:"sensor.disabled",next_time:"sensor.next"}};
+  const states={"climate.real":{state:"heat",attributes:{current_temperature:0,temperature:21,preset_mode:"comfort"}},
+    "sensor.b":{state:"0",attributes:{}},"sensor.c":{state:"22.5",attributes:{}},
+    "sensor.next":{state:"2030-01-01T10:00:00+00:00",attributes:{}}};
+  const value=sandbox.__officialAttributes({states},attrs);
+  assert.equal(value.current_temperature,0);assert.equal(value.battery_percent,0);
+  assert.equal(value.comfort_temperature,22.5);assert.equal(value.reduced_temperature,null);
+  assert.equal(value.next_change_time,1893492000);
+  assert.equal(sandbox.__officialAttributes({states},{current_temperature:99}).current_temperature,null);
 });

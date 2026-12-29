@@ -4,7 +4,7 @@ Home-Assistant-Custom-Integration für FRITZ!Box Smart-Home-Thermostate.
 
 **Repository:** `mksp1996/fritzbox-thermostat-scheduler`  
 **Integration-Domain:** `fritzbox_thermostat_scheduler`  
-**Version:** `0.15.0`
+**Version:** `0.15.1`
 
 ## Funktionen
 
@@ -42,7 +42,7 @@ Nach Installation oder Update und einem vollständigen Home-Assistant-Neustart e
 - **Heizprofile:** bereits vorhandene, zugeordnete FRITZ!Box-Zeitplanvorlagen und Temperatur-Presets öffnen und bearbeiten. Eine Vorlagenänderung wendet die Vorlage nicht automatisch an.
 - **Statistik:** wöchentliche geplante Komfort-/Absenkzeiten je Thermostat; Ist- und Soll-Verläufe öffnen die Home-Assistant-Entitätshistorie.
 
-Fehlende oder ungültige Messwerte werden nicht geschätzt. Die aktuelle FRITZ!Box-Umschaltzeit wird bevorzugt; ein berechneter Wechsel wird ausdrücklich als „laut Wochenplan“ gekennzeichnet. Die Anzeige „Komfort laut Plan“ und der Soll-/Ist-Vergleich sind keine tatsächliche Ventilstellungs- oder Verbrauchsmessung. Gruppen besitzen keinen gemeinsamen Batteriewert. Die neuen Temperatur-Sensoren beginnen ab Installation mit der Aufzeichnung durch Home Assistants Recorder (falls aktiviert; keine historischen Daten werden rückwirkend erzeugt).
+Fehlende oder ungültige Messwerte werden nicht geschätzt. Die aktuelle FRITZ!Box-Umschaltzeit wird bevorzugt; ein berechneter Wechsel wird ausdrücklich als „laut Wochenplan“ gekennzeichnet. Die Anzeige „Komfort laut Plan“ und der Soll-/Ist-Vergleich sind keine tatsächliche Ventilstellungs- oder Verbrauchsmessung. Gruppen besitzen keinen gemeinsamen Batteriewert. Die Temperaturverläufe verwenden die bereits vorhandenen offiziellen Home-Assistant-Entitäten und deren Recorder-Historie.
 
 ### Wochenprogramm
 
@@ -73,7 +73,7 @@ Bei `lovelace: resource_mode: yaml` muss die Ressource in `configuration.yaml` u
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.15.0
+    - url: /fritzbox-thermostat-scheduler/thermostat-schedule-card.js?v=0.15.1
       type: module
 ```
 
@@ -85,15 +85,11 @@ Den Ordner `custom_components/fritzbox_thermostat_scheduler` aus diesem Reposito
 `config/custom_components/fritzbox_thermostat_scheduler` in Home Assistant kopieren und
 Home Assistant neu starten.
 
-## Temperatur-Sensoren
+## Offizielle FRITZ!SmartHome-Integration als Datenquelle
 
-Pro erkanntem Thermostat werden zusätzlich zwei numerische Sensoren angelegt:
-- **Isttemperatur** – Temperatur am Thermostat, sofern verfügbar
-- **Aktuelle Solltemperatur** – derzeitiges Temperatur-Soll (nicht das gespeicherte Komfort-Preset)
+Ab 0.15.1 stammen Ist-/Solltemperatur, Batteriestand, Sondermodi, Komfort-/Eco-Presets und nächste Schaltzeit aus den Entitäten der offiziellen [FRITZ!SmartHome-Integration](https://www.home-assistant.io/integrations/fritzbox/). Die Zuordnung erfolgt anhand der AIN im HA-Entitätsregister (Integration `fritzbox`), nicht anhand des Namens. Nicht zuordenbare Gruppen, deaktivierte oder nicht verfügbare Entitäten werden nicht durch REST-Messwerte ersetzt. Bei fehlenden Werten die zugehörigen Diagnose-Sensoren in Home Assistant aktivieren.
 
-Home Assistant legt die Entity-IDs automatisch anhand der Gerätenamen an. Beide Sensoren haben die Attribute `unit_uid` und `temperature_kind` zur eindeutigen Zuordnung im Dashboard. Die bestehenden Heizplan-Sensoren, Text- und Number-Entitäten bleiben erhalten.
-
-Die Datenfelder basieren auf der [FRITZ! Smart Home REST API für FRITZ!OS 8.2](https://fritz.support/resources/SmarthomeRestApiFRITZOS82.html); es werden keine zusätzlichen Geräteabfragen für die Raumübersicht benötigt.
+Die eigenen Wochenzeitprogramme und Zeitplanvorlagen bleiben erhalten. Für die dauerhafte Änderung der Komfort-/Absenk-Presets bleiben die bisherigen Number-Entitäten als Schreibschnittstelle bestehen: Die offizielle Integration bietet nur lesbare Preset-Temperaturen und das Aktivieren eines Preset-Modus. Die eigenen Number-Entitäten lesen ihren Zustand aus den offiziellen Sensoren. Direkte REST-Rücklesevorgänge erfolgen ausschließlich zur Verifikation von Schreibvorgängen. Die zusätzlichen Temperatur-Sensoren aus 0.15.0 werden nicht weiter erstellt; vorhandene alte Registry-Einträge oder Historien werden nicht gelöscht.
 
 ## Temperatur-Presets
 

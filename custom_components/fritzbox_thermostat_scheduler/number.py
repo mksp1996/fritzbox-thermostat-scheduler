@@ -5,6 +5,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .official import preset_values
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -46,7 +47,7 @@ class ThermostatPresetNumber(CoordinatorEntity, NumberEntity):
 
     @property
     def native_value(self):
-        return self._unit.get(
+        return preset_values(self.coordinator.hass, self._unit).get(
             "comfort_temperature" if self.preset == "comfortTemperature"
             else "reduced_temperature"
         )

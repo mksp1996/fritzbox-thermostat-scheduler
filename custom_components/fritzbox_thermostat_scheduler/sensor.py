@@ -1,8 +1,8 @@
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import UnitOfTemperature
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
+from .official import entity_mapping, preset_values
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
@@ -10,13 +10,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ThermostatScheduleSensor(coordinator, uid)
         for uid in coordinator.data
     ]
-
-    # Numeric sensors begin recording live values for Home Assistant history.
-    entities.extend(
-        ThermostatTemperatureSensor(coordinator, uid, kind)
-        for uid in coordinator.data
-        for kind in ("current_temperature", "set_point_temperature")
-    )
 
     # One FRITZ!Box template can be assigned to several thermostats.
     # Create exactly one sensor per template UID.
@@ -53,20 +46,24 @@ class ThermostatScheduleSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        unit = self._unit
+        mapping = entity_mapping(self.coordinator.hass, unit)
+        presets = preset_values(self.coordinator.hass, unit)
+        entries = [
+            {**point, "temperature": presets.get(
+                "comfort_temperature" if point.get("preset") == "comfort" else "reduced_temperature"
+            ) if point.get("preset") in ("comfort", "reduced") else point.get("temperature")}
+            for point in unit.get("weekly_entries", [])
+        ]
         return {
             "unit_uid": self.uid,
-            "weekly_schedule": self._unit.get("weekly_entries", []),
-            "comfort_temperature": self._unit.get("comfort_temperature"),
-            "reduced_temperature": self._unit.get("reduced_temperature"),
-            "weekly_templates": self._unit.get("weekly_templates", []),
-            "unit_name": self._unit.get("name"),
-            **{key: self._unit.get(key) for key in (
-                "timer_mode", "current_temperature", "set_point_temperature",
-                "set_point_mode", "battery_percent", "battery_low", "connected",
-                "is_group", "device_model", "next_change_time",
-                "next_change_temperature", "boost_active", "window_open_active",
-                "holiday_active", "summer_active",
-            )},
+            "weekly_schedule": entries,
+            "weekly_templates": unit.get("weekly_templates", []),
+            "unit_name": unit.get("name"),
+            "timer_mode": unit.get("timer_mode"),
+            "is_group": unit.get("isGroupUnit") is True,
+            "official_entities": mapping,
+            **presets,
         }
 
     @property
@@ -78,35 +75,6 @@ class ThermostatScheduleSensor(CoordinatorEntity, SensorEntity):
             model=self._unit.get("productName", "FRITZ!DECT 302"),
         )
 
-
-
-class ThermostatTemperatureSensor(ThermostatScheduleSensor):
-    """Stable numeric entity for HA history, separate from the plan sensor."""
-
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-
-    def __init__(self, coordinator, uid, kind):
-        super().__init__(coordinator, uid)
-        self.kind = kind
-        self._attr_unique_id = f"{uid}_{kind}"
-        measured = kind == "current_temperature"
-        self._attr_name = "Isttemperatur" if measured else "Aktuelle Solltemperatur"
-        self._attr_icon = "mdi:thermometer" if measured else "mdi:thermometer-check"
-        if measured:
-            self._attr_state_class = SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self):
-        return self._unit.get(self.kind)
-
-    @property
-    def available(self):
-        return super().available and self._unit.get("connected") is not False
-
-    @property
-    def extra_state_attributes(self):
-        return {"unit_uid": self.uid, "temperature_kind": self.kind}
 
 
 class ThermostatTemplateSensor(CoordinatorEntity, SensorEntity):

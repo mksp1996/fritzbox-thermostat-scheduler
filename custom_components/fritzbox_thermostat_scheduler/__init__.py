@@ -13,7 +13,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import FritzSmartHomeApi
 from .const import DOMAIN, CONF_HOST, CONF_USERNAME, CONF_PASSWORD, SCAN_INTERVAL
 from .frontend import async_register_frontend
-from .telemetry import device_index, live_telemetry, temperature, thermostat_interface
+from .telemetry import temperature, thermostat_interface
+from .official import preset_values
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.TEXT, Platform.NUMBER]
@@ -43,12 +44,10 @@ def _temp(interface, key):
     return temperature(interface.get(key))
 
 
-def _unit_data(raw, detail=None, config=None, devices=None):
+def _unit_data(raw, detail=None, config=None):
     detail = detail or {}
     config = config or {}
     uid = str(raw.get("UID") or raw.get("unitUid") or detail.get("UID") or "")
-    thermostat = thermostat_interface(raw, detail, config)
-    live = live_telemetry(raw, detail, devices or ({}, {}))
     timer = _find_timer(detail) or _find_timer(config) or _find_timer(raw)
     timer_mode = str(
         timer.get("timerMode") or ("weekly" if timer.get("weekly") else "disabled")
@@ -59,12 +58,7 @@ def _unit_data(raw, detail=None, config=None, devices=None):
         if not isinstance(point, dict) or "time" not in point:
             continue
         preset = point.get("temperaturePreset")
-        if preset == "comfort":
-            temperature = _temp(thermostat, "comfortTemperature")
-        elif preset == "reduced":
-            temperature = _temp(thermostat, "reducedTemperature")
-        else:
-            temperature = (point.get("temperature") or {}).get("celsius")
+        temperature = (point.get("temperature") or {}).get("celsius") if preset not in ("comfort", "reduced") else None
         entries.append({
             "time": int(point["time"]),
             "temperature": float(temperature) if temperature is not None else None,
@@ -77,10 +71,6 @@ def _unit_data(raw, detail=None, config=None, devices=None):
         "weekly_entries": sorted(entries, key=lambda item: item["time"]),
         "timer": timer,
         "timer_mode": timer_mode,
-        **live,
-        "comfort_temperature": _temp(thermostat, "comfortTemperature"),
-        "reduced_temperature": _temp(thermostat, "reducedTemperature"),
-        "thermostat_interface": thermostat,
     }
 
 
@@ -106,7 +96,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def update_data():
         try:
             overview = await api.async_overview()
-            devices = device_index(overview.get("devices", []))
             result = {}
             template_map = {}
             # FRITZ!Box exposes templates through a dedicated overview endpoint,
@@ -214,7 +203,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 # from the overview collection. Configuration is fetched as a fallback.
                 detail = await api.async_get_unit_overview(uid)
                 config = await api.async_get_unit_config(uid)
-                unit = _unit_data(raw, detail, config, devices)
+                unit = _unit_data(raw, detail, config)
                 unit["weekly_templates"] = template_map.get(
                     uid.strip().casefold(), []
                 )
@@ -242,8 +231,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         unit = coordinator.data.get(uid)
         if not unit:
             raise HomeAssistantError(f"Thermostat {uid} wurde nicht gefunden.")
-        comfort = unit.get("comfort_temperature")
-        reduced = unit.get("reduced_temperature")
+        presets = preset_values(hass, unit)
+        comfort = presets["comfort_temperature"]
+        reduced = presets["reduced_temperature"]
         avm_entries = []
         for item in entries:
             preset = str(item.get("temperaturePreset", "")).lower()
@@ -291,7 +281,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if item.get("preset") in ("comfort", "reduced")
         )
         if not avm_entries:
-            actual_setpoint = refreshed.get("set_point_temperature")
+            # A direct read-back is restricted to this write verification.
+            # Displayed target temperature always comes from official HA state.
+            verified = await api.async_get_unit_overview(uid)
+            actual_setpoint = _temp(thermostat_interface({}, verified, {}), "setPointTemperature")
             if (
                 refreshed.get("timer_mode") != "disabled"
                 or actual_setpoint is None
