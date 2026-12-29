@@ -32,7 +32,7 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         try:
             await panel_custom.async_register_panel(
                 hass,
-                webcomponent_name="fritzbox-thermostat-mapped-panel",
+                webcomponent_name="fritzbox-thermostat-control-panel",
                 frontend_url_path=FRONTEND_PANEL_PATH,
                 sidebar_title="FRITZ!Box Heizung",
                 sidebar_icon="mdi:radiator",

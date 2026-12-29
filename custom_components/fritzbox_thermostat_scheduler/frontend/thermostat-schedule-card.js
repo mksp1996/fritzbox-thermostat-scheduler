@@ -1706,6 +1706,35 @@ function dashboardStatus(attrs, available, plan) {
   return {text:"Status unbekannt",tone:"neutral",icon:"help-circle-outline"};
 }
 
+// Use only the backend's official climate mapping, and only the HA entity's
+// supported modes, target limits and raw (HA unit-system) temperature values.
+function thermostatControl(hass, scheduleId) {
+  const schedule=hass?.states?.[scheduleId];
+  const attrs=schedule?.attributes || {};
+  const id=attrs.official_entities?.climate;
+  const climate=typeof id==="string" && id.startsWith("climate.") ? hass.states[id] : null;
+  const a=climate?.attributes || {};
+  const mode=climate?.state;
+  const live=mode==="heat" || mode==="off";
+  const official=officialAttributes(hass,attrs);
+  const locked=official.holiday_active===true || official.summer_active===true;
+  const modes=Array.isArray(a.hvac_modes)?a.hvac_modes:[];
+  const canPower=live && !locked && modes.includes("heat") && modes.includes("off");
+  const raw=dashboardNumber(a.temperature);
+  const min=dashboardNumber(a.min_temp), max=dashboardNumber(a.max_temp);
+  const unit=a.temperature_unit || hass?.config?.unit_system?.temperature;
+  const step=dashboardNumber(a.target_temp_step)>0 ? a.target_temp_step : unit==="°F"?1:0.5;
+  const canTemp=live && mode==="heat" && !locked && (Number(a.supported_features)&1)!==0 &&
+    raw!==null && min!==null && max!==null && min<=raw && raw<=max;
+  return {id,mode,canPower,canTemp,raw,min,max,step,locked};
+}
+
+function thermostatTarget(control,direction) {
+  if (!control.canTemp || ![-1,1].includes(direction)) return null;
+  const value=Number(Math.min(control.max,Math.max(control.min,control.raw+direction*control.step)).toFixed(3));
+  return Math.abs(value-control.raw)>1e-6?value:null;
+}
+
 // Fixed Home Assistant sidebar page; all four views share the same selection.
 // The established weekly editor stays mounted while navigating, and a draft
 // must be saved or discarded before a different view/device is opened.
@@ -1715,6 +1744,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this.attachShadow({mode:"open"});
     this._entity = "";
     this._view = "overview";
+    this._controlRequests = new Map();
   }
 
   connectedCallback() {
@@ -1735,6 +1765,8 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._clockTimer);
     this._clockTimer = null;
+    for (const request of this._controlRequests?.values() || []) clearTimeout(request.timer);
+    this._controlRequests?.clear();
     const card = this._card;
     if (card?._drag) {
       if (card._drag.kind === "draw") card._finishDraw(true);
@@ -1852,6 +1884,77 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     return '<div class="mini-track" aria-hidden="true">'+bars+(now===null?"":'<b style="left:'+now/DAY_MINUTES*100+'%"></b>')+'</div>';
   }
 
+  _controlFeedback(control) {
+    const request=this._controlRequests?.get(control.id);
+    if (!request) return null;
+    if (request.pending && request.accepted) {
+      const confirmed=request.mode ? control.mode===request.mode :
+        control.raw!==null && Math.abs(control.raw-request.temperature)<Math.max(0.01,control.step/2);
+      if (confirmed) {
+        clearTimeout(request.timer);
+        this._controlRequests.delete(control.id);
+        return null;
+      }
+    }
+    return request;
+  }
+
+  _roomControls(room) {
+    const e=value=>this._escape(value);
+    const control=thermostatControl(this._hass,room.id);
+    const feedback=this._controlFeedback(control);
+    const busy=feedback?.pending===true;
+    const power=control.mode==="heat"?"Ausschalten":control.mode==="off"?"Einschalten":"Ein / Aus";
+    const button=(action,label,icon,disabled,extra="")=>'<button type="button" class="'+extra+'" data-control="'+action+'" data-room="'+e(room.id)+'" aria-label="'+e(room.name+": "+label)+'" title="'+e(label)+'"'+(disabled||busy?' disabled':'')+'><ha-icon icon="mdi:'+icon+'"></ha-icon>'+(action==="power"?e(power):"")+'</button>';
+    return '<div class="room-controls" aria-label="'+e(room.name+": Direktsteuerung")+'">'+
+      button("power",power,"power",!control.canPower,"power-button"+(control.mode==="heat"?" heating":""))+
+      '<div class="temp-controls">'+button("down","Solltemperatur senken","minus",thermostatTarget(control,-1)===null)+
+      button("up","Solltemperatur erhöhen","plus",thermostatTarget(control,1)===null)+'</div></div>'+
+      (feedback?'<p class="control-feedback'+(feedback.pending?' pending':'')+'" role="status">'+e(feedback.text)+'</p>':
+        control.locked?'<p class="control-feedback">Im Sommer- oder Urlaubsmodus gesperrt.</p>':"");
+  }
+
+  async _handleRoomControl(scheduleId,action) {
+    // Re-check the current mapping and state, never trust a button's data alone.
+    if (!this._availableSchedules().some(room=>room.id===scheduleId)) return;
+    const control=thermostatControl(this._hass,scheduleId);
+    this._controlRequests ||= new Map();
+    if (!control.id || this._controlFeedback(control)?.pending) return;
+    let service,data,expected;
+    if (action==="power" && control.canPower) {
+      const mode=control.mode==="heat"?"off":"heat";
+      service="set_hvac_mode";data={entity_id:control.id,hvac_mode:mode};expected={mode};
+    } else if (action==="down" || action==="up") {
+      const temperature=thermostatTarget(control,action==="up"?1:-1);
+      if (temperature===null) return;
+      service="set_temperature";data={entity_id:control.id,temperature};expected={temperature};
+    } else return;
+    const previous=this._controlRequests.get(control.id);
+    if (previous?.timer!=null) clearTimeout(previous.timer);
+    const request={...expected,pending:true,accepted:false,text:"Wird übertragen …"};
+    this._controlRequests.set(control.id,request);
+    this._render();
+    try {
+      await this._hass.callService("climate",service,data);
+      if (this._controlRequests.get(control.id)!==request) return;
+      request.accepted=true;
+      request.text="Warte auf Bestätigung …";
+      // Service acceptance is not a confirmed thermostat state.
+      request.timer=setTimeout(()=>{
+        if (this._controlRequests.get(control.id)!==request) return;
+        request.pending=false;
+        request.text="Noch nicht bestätigt. Bitte Status prüfen.";
+        this._render();
+      },20000);
+      this._controlFeedback(thermostatControl(this._hass,scheduleId));
+    } catch (error) {
+      if (this._controlRequests.get(control.id)!==request) return;
+      request.pending=false;
+      request.text="Steuerung fehlgeschlagen: "+(error?.message || String(error));
+    }
+    this._render();
+  }
+
   _overview(rooms) {
     const e=value=>this._escape(value), now=this._now();
     const available=rooms.filter(room=>room.live).length;
@@ -1866,7 +1969,8 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
       return '<article class="room-card'+(!room.live?' offline':'')+'"><div class="room-top"><span class="room-icon"><ha-icon icon="mdi:'+(a.is_group?'radiator':'home-thermometer-outline')+'"></ha-icon></span><div class="room-title"><h3>'+e(room.name)+'</h3>'+(a.device_model?'<p>'+e(a.device_model)+'</p>':'')+'</div><span class="connection'+(room.live?' online':'')+'" title="'+(room.live?"Daten verfügbar":"Nicht verfügbar")+'"></span></div>'+
         '<div class="reading-grid"><div><span class="small-label">Isttemperatur</span><strong class="reading">'+e(dashboardTemp(current))+'</strong></div><div><span class="small-label">Solltemperatur</span><strong class="target">'+e(dashboardTemp(target))+'</strong></div></div>'+
         '<div class="room-status '+status.tone+'"><ha-icon icon="mdi:'+status.icon+'"></ha-icon>'+e(status.text)+'</div>'+
-        (current!==null&&target!==null?'<p class="comparison">'+(current<target?'Isttemperatur unter Soll':current>target?'Isttemperatur über Soll':'Solltemperatur erreicht')+'</p>':'<p class="comparison">Keine vollständigen Temperaturdaten</p>')+
+        (a.official_hvac_mode==="off"?'<p class="comparison">Heizung ausgeschaltet</p>':current!==null&&target!==null?'<p class="comparison">'+(current<target?'Isttemperatur unter Soll':current>target?'Isttemperatur über Soll':'Solltemperatur erreicht')+'</p>':'<p class="comparison">Keine vollständigen Temperaturdaten</p>')+
+        this._roomControls(room)+
         '<div class="room-metrics"><div><span class="small-label"><ha-icon icon="mdi:battery-outline"></ha-icon> Batterie</span><strong class="'+(low?'warning':'')+'">'+e(batteryText)+'</strong></div><div><span class="small-label"><ha-icon icon="mdi:calendar-clock"></ha-icon> Nächster Wechsel</span><strong>'+e(next.time)+'</strong><span class="small-label">'+e(next.detail)+'</span></div></div>'+
         '<div class="today-plan"><div><span class="small-label">Heute · geplanter Komfort</span><span class="small-label">'+(times?dashboardHours(room.plan.days[now.day].minutes):"–")+'</span></div>'+(times?this._miniTrack(times,now.minute):'<p class="comparison">Kein aktiver Wochenplan</p>')+'</div>'+
         '<button class="room-action" data-open-week="'+e(room.id)+'"'+(!room.available?' disabled':'')+'>Wochenprogramm <ha-icon icon="mdi:arrow-right"></ha-icon></button></article>';
@@ -1972,6 +2076,13 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
       .room-status{align-self:flex-start;border-radius:9px;padding:6px 9px;display:inline-flex;align-items:center;gap:6px;color:var(--muted);background:var(--track);font-size:12px;font-weight:650}
       .room-status ha-icon{--mdc-icon-size:16px}.room-status.warm{color:var(--brand);background:var(--soft)}.room-status.off{color:var(--warning)}
       .comparison{color:var(--muted);font-size:12px;line-height:1.4;margin-top:-10px}
+      .room-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+      .room-controls button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px}
+      .room-controls .power-button{flex:1;min-width:0;font-size:13px;white-space:nowrap}
+      .room-controls .power-button.heating{color:var(--brand);background:var(--soft);border-color:var(--brand)}
+      .temp-controls{display:flex;gap:6px;flex:none}.temp-controls button{width:42px;padding:0}
+      .control-feedback{margin-top:-10px;color:var(--warning);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+      .control-feedback.pending{color:var(--muted)}
       .room-metrics{display:grid;grid-template-columns:1fr 1.65fr;gap:13px;border-top:1px solid var(--line);padding-top:16px}.room-metrics strong{display:block;overflow-wrap:anywhere;margin:5px 0 2px;font-size:14px}
       .warning{color:var(--warning)}.today-plan{margin-top:auto}.today-plan>div:first-child{display:flex;justify-content:space-between;align-items:center;gap:5px;margin-bottom:7px}
       .today-plan .comparison{margin-top:0}
@@ -2017,7 +2128,8 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
       this._body.addEventListener("click",event=>{
         const button=event.target.closest?.("button");
         if (!button || button.disabled) return;
-        if (button.dataset.openWeek) this._openWeek(button.dataset.openWeek,button.dataset.template??null,button.dataset.showTemperatures==="true");
+        if (button.dataset.control) void this._handleRoomControl(button.dataset.room,button.dataset.control);
+        else if (button.dataset.openWeek) this._openWeek(button.dataset.openWeek,button.dataset.template??null,button.dataset.showTemperatures==="true");
         else if (button.dataset.history) this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId:button.dataset.history},bubbles:true,composed:true}));
       });
     }
@@ -2060,7 +2172,7 @@ class FritzboxThermostatSchedulePanel extends HTMLElement {
     this._body.hidden=week||!options.length;
     this._thermostatLabel.hidden=!week;
     if (week && this._entity && (!this._card || this._cardEntity !== this._entity)) {
-      const card = document.createElement("fritzbox-thermostat-mapped-week-card");
+      const card = document.createElement("fritzbox-thermostat-control-week-card");
       card.setConfig({entity:this._entity,dashboard:true});
       card.append(this._thermostatLabel);
       this._container.replaceChildren(card);
@@ -2096,4 +2208,11 @@ if (!customElements.get("fritzbox-thermostat-mapped-panel")) {
 }
 if (!customElements.get("fritzbox-thermostat-mapped-week-card")) {
   customElements.define("fritzbox-thermostat-mapped-week-card",class extends FritzboxFixedWeekCard {});
+}
+
+if (!customElements.get("fritzbox-thermostat-control-panel")) {
+  customElements.define("fritzbox-thermostat-control-panel",class extends FritzboxThermostatSchedulePanel {});
+}
+if (!customElements.get("fritzbox-thermostat-control-week-card")) {
+  customElements.define("fritzbox-thermostat-control-week-card",class extends FritzboxFixedWeekCard {});
 }

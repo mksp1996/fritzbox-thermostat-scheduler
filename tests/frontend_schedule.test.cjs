@@ -13,7 +13,7 @@ const sourcePath = path.join(
   "thermostat-schedule-card.js"
 );
 const source = fs.readFileSync(sourcePath, "utf8") +
-  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard; globalThis.__dashboardPlan = dashboardPlan; globalThis.__dashboardStatus = dashboardStatus; globalThis.__officialAttributes=officialAttributes;";
+  "\n;globalThis.__ScheduleCardForTests = FritzboxThermostatScheduleCard; globalThis.__SchedulePanelForTests = FritzboxThermostatSchedulePanel; globalThis.__FixedWeekForTests = FritzboxFixedWeekCard; globalThis.__dashboardPlan = dashboardPlan; globalThis.__dashboardStatus = dashboardStatus; globalThis.__officialAttributes=officialAttributes; globalThis.__thermostatControl=thermostatControl; globalThis.__thermostatTarget=thermostatTarget;";
 
 const oldLovelaceCard = class OldLovelaceCard {};
 const registered = new Map([["fritzbox-thermostat-schedule-card",oldLovelaceCard]]);
@@ -23,7 +23,7 @@ const sandbox = {
     get: name => registered.get(name),
     define: (name,ctor) => registered.set(name,ctor)
   },
-  window: { customCards: [] }
+  window: { customCards: [] }, setTimeout, clearTimeout
 };
 vm.runInNewContext(source, sandbox, { filename: sourcePath });
 const ScheduleCard = sandbox.__ScheduleCardForTests;
@@ -278,7 +278,7 @@ test("fixed card and panel have independent tags even if old Lovelace card owns 
   assert.equal(registered.get("fritzbox-thermostat-schedule-card"),oldLovelaceCard);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-card"),sandbox.__FixedWeekForTests);
   assert.equal(registered.get("fritzbox-thermostat-fixed-week-panel"),sandbox.__SchedulePanelForTests);
-  assert.match(source,/document\.createElement\("fritzbox-thermostat-mapped-week-card"\)/);
+  assert.match(source,/document\.createElement\("fritzbox-thermostat-control-week-card"\)/);
   assert.ok(registered.get("fritzbox-thermostat-heating-panel").prototype instanceof sandbox.__SchedulePanelForTests);
   assert.ok(registered.get("fritzbox-thermostat-heating-week-card").prototype instanceof sandbox.__FixedWeekForTests);
 });
@@ -429,4 +429,88 @@ test("dashboard removes only a trailing Heizplan suffix and prefers official nam
   assert.equal(results.find(r=>r.id==="sensor.bath").name,"Heizung Bad");
   const room=panel._room(results.find(r=>r.id==="sensor.living"),{day:0,minute:500});
   assert.equal(room.live,true);assert.equal(room.attrs.current_temperature,20);
+});
+
+function controllablePanel(mode="heat", extra={}) {
+  const panel=Object.create(sandbox.__SchedulePanelForTests.prototype);
+  const writes=[];
+  panel._controlRequests=new Map();
+  panel._render=()=>{};
+  panel._hass={states:{
+    "sensor.heizplan":{state:"Heizung",attributes:{unit_uid:"A",unit_name:"Heizung",weekly_schedule:[],weekly_templates:[],official_entities:{climate:"climate.official"}}},
+    "climate.official":{state:mode,attributes:{hvac_modes:["heat","off"],supported_features:1,temperature:21,min_temp:8,max_temp:28,target_temp_step:0.5,...extra}}
+  },callService:async(...args)=>{writes.push(args);}};
+  return {panel,writes,climate:panel._hass.states["climate.official"]};
+}
+
+test("power switch calls official climate and waits for confirmed HA state",async()=>{
+  const {panel,writes,climate}=controllablePanel();
+  await panel._handleRoomControl("sensor.heizplan","power");
+  assert.deepEqual(toPlain(writes),[["climate","set_hvac_mode",{entity_id:"climate.official",hvac_mode:"off"}]]);
+  assert.equal(panel._controlRequests.get("climate.official").pending,true);
+  await panel._handleRoomControl("sensor.heizplan","power");
+  assert.equal(writes.length,1);
+  climate.state="off";
+  assert.equal(panel._controlFeedback(sandbox.__thermostatControl(panel._hass,"sensor.heizplan")),null);
+  await panel._handleRoomControl("sensor.heizplan","power");
+  assert.deepEqual(toPlain(writes[1]),["climate","set_hvac_mode",{entity_id:"climate.official",hvac_mode:"heat"}]);
+  climate.state="heat";
+  panel._controlFeedback(sandbox.__thermostatControl(panel._hass,"sensor.heizplan"));
+  assert.equal(panel._controlRequests.size,0);
+});
+
+test("target buttons respect HA native step and limits, never modify presets or turn on",async()=>{
+  const {panel,writes,climate}=controllablePanel("heat",{temperature:27.5});
+  await panel._handleRoomControl("sensor.heizplan","up");
+  assert.deepEqual(toPlain(writes),[["climate","set_temperature",{entity_id:"climate.official",temperature:28}]]);
+  climate.attributes.temperature=28;
+  panel._controlFeedback(sandbox.__thermostatControl(panel._hass,"sensor.heizplan"));
+  await panel._handleRoomControl("sensor.heizplan","up");
+  assert.equal(writes.length,1);
+  climate.state="off";
+  await panel._handleRoomControl("sensor.heizplan","down");
+  assert.equal(writes.length,1);
+  climate.state="heat";
+  Object.assign(climate.attributes,{temperature:68,min_temp:46,max_temp:82,target_temp_step:1,temperature_unit:"°F"});
+  await panel._handleRoomControl("sensor.heizplan","down");
+  assert.deepEqual(toPlain(writes[1]),["climate","set_temperature",{entity_id:"climate.official",temperature:67}]);
+  climate.attributes.temperature=67;
+  panel._controlFeedback(sandbox.__thermostatControl(panel._hass,"sensor.heizplan"));
+});
+
+test("unmapped, unavailable and special-mode thermostats cannot be controlled",async()=>{
+  const {panel,writes,climate}=controllablePanel("heat",{preset_mode:"holiday"});
+  for(const action of ["power","up","down"]) await panel._handleRoomControl("sensor.heizplan",action);
+  climate.attributes.preset_mode="summer";
+  await panel._handleRoomControl("sensor.heizplan","power");
+  climate.attributes.preset_mode="comfort";climate.state="unavailable";
+  await panel._handleRoomControl("sensor.heizplan","power");
+  climate.state="heat";
+  panel._hass.states["sensor.heizplan"].attributes.official_entities={};
+  await panel._handleRoomControl("sensor.heizplan","power");
+  assert.equal(writes.length,0);
+});
+
+test("failed climate writes leave actual state intact and show retryable error",async()=>{
+  const {panel,climate}=controllablePanel();
+  panel._hass.callService=async()=>{throw new Error("Gerät gesperrt");};
+  await panel._handleRoomControl("sensor.heizplan","power");
+  assert.equal(climate.state,"heat");
+  const feedback=panel._controlRequests.get("climate.official");
+  assert.equal(feedback.pending,false);
+  assert.match(feedback.text,/Gerät gesperrt/);
+  assert.match(panel._roomControls({id:"sensor.heizplan",name:"Heizung"}),/Gerät gesperrt/);
+});
+
+test("unsupported climate modes or temperature capabilities disable the relevant controls",()=>{
+  const {panel,climate}=controllablePanel();
+  climate.attributes.hvac_modes=["heat"];
+  climate.attributes.supported_features=0;
+  let c=sandbox.__thermostatControl(panel._hass,"sensor.heizplan");
+  assert.equal(c.canPower,false);assert.equal(c.canTemp,false);
+  climate.attributes.hvac_modes=["heat","off"];
+  climate.attributes.supported_features=1;
+  delete climate.attributes.min_temp;
+  c=sandbox.__thermostatControl(panel._hass,"sensor.heizplan");
+  assert.equal(c.canPower,true);assert.equal(c.canTemp,false);
 });
